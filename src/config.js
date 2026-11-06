@@ -133,7 +133,7 @@ export function mensajeF3D7(error) {
   return error?.mensaje || error?.message || error?.hint || "No se pudo completar la operación.";
 }
 
-export async function rpc(fn, params = {}) {
+export async function rpc(fn, params = {}, { includePostgresDiagnostics = false } = {}) {
   try {
     const r = await apiFetch(`/rpc/${fn}`, {
       method: "POST",
@@ -146,13 +146,30 @@ export async function rpc(fn, params = {}) {
     try { j = text ? JSON.parse(text) : null; } catch {}
     if (!r.ok) {
       const code = j?.hint || j?.code || `HTTP_${r.status}`;
+      const error = {
+        code,
+        status: r.status,
+        hint: j?.hint,
+        mensaje: MENSAJES_F3D7[j?.hint] || j?.message || j?.hint || `Error ${r.status}`,
+      };
+      if (includePostgresDiagnostics) {
+        error.postgresDiagnostics = {
+          sqlstate: j?.code ?? null,
+          message: j?.message ?? null,
+          detail: j?.details ?? j?.detail ?? null,
+          hint: j?.hint ?? null,
+          context: j?.context ?? j?.where ?? j?.pg_exception_context ?? null,
+          schema: j?.schema ?? null,
+          table: j?.table ?? null,
+          column: j?.column ?? null,
+          constraint: j?.constraint ?? null,
+          routine: j?.routine ?? null,
+          line: j?.line ?? null,
+          file: j?.file ?? null,
+        };
+      }
       return {
-        error: {
-          code,
-          status: r.status,
-          hint: j?.hint,
-          mensaje: MENSAJES_F3D7[j?.hint] || j?.message || j?.hint || `Error ${r.status}`,
-        },
+        error,
       };
     }
     return { data: j };
