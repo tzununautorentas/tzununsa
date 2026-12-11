@@ -18,6 +18,11 @@ El acceso a cada empresa depende de sus vínculos autorizados. No se debe copiar
 - El contexto activo es el `empresa_id` usado por los módulos. El aislamiento del cliente se centraliza en `empresaScope.js`: filtra lecturas y escrituras y rechaza payloads cuyo `empresa_id` no coincide con la empresa activa.
 - Cotizaciones, reservas y facturas usan el correlativo por empresa soportado por `api_siguiente_numero`.
 - Flota, tasas, moneda, condiciones comerciales e identidad documental se consultan desde la empresa activa; no se utiliza una lista fija de vehículos o tarifas de Transportes Tz'unun como sustituto de la flota de otra empresa.
+- Facturación ya no genera un número temporal cuando falta el correlativo; los formularios nuevos requieren configuración fiscal válida de la empresa activa. Cotizaciones también bloquea el guardado de registros nuevos si no pudo cargar las tasas de IVA y cambio empresariales.
+- `Reportes.jsx` dejó de ser un placeholder: consulta cotizaciones, reservas y facturas por empresa activa y período, pagina los resultados completos y genera totales separados por moneda. El PDF identifica a la empresa con nombre, NIT, dirección y logotipo. Los reportes de banca, gastos y contabilidad aún no están incluidos.
+- Las exportaciones PDF compartidas muestran el nombre de la empresa activa en vez de una marca fija. La configuración ya no presenta datos de contacto de Transportes Tz'unun como valores de ejemplo para otra empresa.
+- El contrato ya no afirma que todos los vehículos tengan cobertura integral ni precarga deducibles de Transportes Tz'unun; los valores no configurados se refieren a la póliza o anexo.
+- La numeración de contratos sigue dependiendo de un identificador local basado en tiempo. No se modificó porque el RPC documentado solo soporta cotizaciones, reservas y facturas; hace falta inspeccionar PRUEBAS antes de preparar soporte de numeración contractual.
 - Los errores de carga paginada se notifican en los módulos que usan `usePaginacion`.
 - Estos controles del frontend no sustituyen RLS. El usuario y las políticas de base de datos deben seguir limitando consultas y escrituras por empresa y rol.
 

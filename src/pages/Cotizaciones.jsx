@@ -1,6 +1,6 @@
 // src/pages/Cotizaciones.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, siguienteNumero, ordenarNumeracion } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, siguienteNumero, ordenarNumeracion } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, Paginador, Buscador } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 import ItinerarioServicio from '../components/ItinerarioServicio.jsx';
@@ -79,7 +79,7 @@ async function generarPDFPremium(d, empId, mode = "download") {
     tel_firmante: empData.tel_firmante    || "",
     firma_digital: empData.firma_digital  || "",
     titulo_footer: empData.titulo_footer || "",
-    cierre_corporativo: empData.cierre_corporativo || "",
+    cierre_corporativo: (empData.cierre_corporativo || "").replace(/Tz'unun AutoRentas/gi, empData.nombre || ""),
     tarifa_limpieza: Number.isFinite(Number(empData.tarifa_limpieza)) ? Number(empData.tarifa_limpieza) : 0,
     termino_pago_def: empData.termino_pago_def || "",
   };
@@ -699,6 +699,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
     };
   });
   const [saving, setSaving] = useState(false);
+  const [configEmpresaCargada, setConfigEmpresaCargada] = useState(!!initial);
   const [flotaVehiculos, setFlotaVehiculos] = useState([]);
   const [cuentasBancarias, setCuentasBancarias] = useState([]);
   const [alertaVeh, setAlertaVeh] = useState(null);
@@ -735,10 +736,32 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
   useEffect(() => {
     if (!empId || initial) return;
     let cancel = false;
-    dbGet("empresas", `&select=tasa_iva,tasa_cambio,moneda_def,pago_def,termino_pago_def&id=eq.${empId}`)
+    setConfigEmpresaCargada(false);
+    const params = new URLSearchParams({
+      select: "tasa_iva,tasa_cambio,moneda_def,pago_def,termino_pago_def",
+      id: `eq.${empId}`,
+    });
+    api(`/empresas?${params.toString()}`)
       .then(rows => {
-        if (cancel || !rows?.[0]) return;
+        if (cancel) return;
+        if (!Array.isArray(rows) || !rows[0]) {
+          throw new Error("No se encontró la configuración de la empresa activa.");
+        }
         const settings = rows[0];
+        const ivaValido = settings.tasa_iva !== null
+          && settings.tasa_iva !== undefined
+          && settings.tasa_iva !== ""
+          && Number.isFinite(Number(settings.tasa_iva))
+          && Number(settings.tasa_iva) >= 0
+          && Number(settings.tasa_iva) <= 100;
+        const cambioValido = settings.tasa_cambio !== null
+          && settings.tasa_cambio !== undefined
+          && settings.tasa_cambio !== ""
+          && Number.isFinite(Number(settings.tasa_cambio))
+          && Number(settings.tasa_cambio) > 0;
+        if (!ivaValido || !cambioValido) {
+          throw new Error("Configura la tasa de IVA y la tasa de cambio de esta empresa antes de crear cotizaciones.");
+        }
         const numberOr = (value, fallback) =>
           value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
             ? Number(value)
@@ -753,6 +776,12 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
           pago: prev.pago === EMPTY_F.pago ? settings.pago_def || prev.pago : prev.pago,
           condiciones: prev.condiciones || settings.termino_pago_def || "",
         }));
+        setConfigEmpresaCargada(true);
+      })
+      .catch(error => {
+        if (cancel) return;
+        setConfigEmpresaCargada(false);
+        showToast(`No se pudo cargar la configuración comercial de la empresa activa: ${error.message}`, "err");
       });
     return () => { cancel = true; };
   }, [empId, initial]);
@@ -829,6 +858,10 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
   const guardar = async (estado) => {
     if (!f.cliente_nombre.trim()) { showToast("Ingresa el nombre del cliente", "err"); return; }
     if (!empId) { showToast("No se puede guardar la cotización porque la empresa activa todavía no está disponible. Espera unos segundos y vuelve a intentarlo", "err"); return; }
+    if (!initial && !configEmpresaCargada) {
+      showToast("Espera a que se cargue la configuración fiscal y comercial de la empresa activa.", "err");
+      return;
+    }
     setSaving(true);
     try {
       const eId = empId;
@@ -1391,6 +1424,7 @@ export default function PageCotizaciones({ showToast, empId, empresaNombre }) {
     <div>
       {exportar && (
         <ModalExportar titulo="Cotizaciones" datos={rowsOrdenadas}
+          empresaNombre={empresaNombre}
           campos={[{ label: "Numero", key: "numero" }, { label: "Cliente", key: "cliente_nombre" }, { label: "Vehiculo", key: "vehiculo_nombre" }, { label: "Total GTQ", key: "total_gtq" }, { label: "Estado", key: "estado" }]}
           onClose={() => setExportar(false)} />
       )}

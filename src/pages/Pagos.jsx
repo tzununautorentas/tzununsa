@@ -12,7 +12,7 @@ const EF = {
   cotizacion_id:"", cuenta_bancaria_id:"", emisor_id:"", notas:"",
 };
 
-export default function PagePagos({ showToast, empId, userEmail }) {
+export default function PagePagos({ showToast, empId, userEmail, empresaNombre }) {
   const [reservas, setReservas] = useState([]);
   const [facturas, setFacturas] = useState([]);
   const [cots,     setCots]     = useState([]);
@@ -149,7 +149,7 @@ dbGet("cuentas_bancarias", `&empresa_id=eq.${empId}`),
 
   return (
     <div>
-      {exportar&&<ModalExportar titulo="Pagos Recibidos" datos={pag.data.map(r=>({
+      {exportar&&<ModalExportar titulo="Pagos Recibidos" empresaNombre={empresaNombre} datos={pag.data.map(r=>({
         ...r,
         emisor_nombre: emisores.find(x=>x.id===r.emisor_id)?.nombre_entidad || "",
         cuenta_nombre: cuentas.find(c=>c.id===r.cuenta_bancaria_id)?.banco || "",

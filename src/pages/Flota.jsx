@@ -3,7 +3,7 @@ import { T, S, dbIns, dbUpd, dbDel, EST_VEH } from '../config.js';
 import { Spinner, Empty, Fld, Badge, Paginador, Buscador, ModalExportar } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
-export default function PageFlota({ showToast, empId }) {
+export default function PageFlota({ showToast, empId, empresaNombre }) {
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState("todos");
   const [exportar, setExportar] = useState(false);
@@ -448,7 +448,7 @@ export default function PageFlota({ showToast, empId }) {
       <Paginador page={page} totalPages={totalPages} total={total} desde={desde} hasta={hasta} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />
 
       {exportar && (
-        <ModalExportar titulo="Vehículos" datos={rows} campos={[
+        <ModalExportar titulo="Vehículos" empresaNombre={empresaNombre} datos={rows} campos={[
           { key: 'codigo', label: 'Código' },
           { key: 'placa', label: 'Placa' },
           { key: 'marca', label: 'Marca' },

@@ -64,9 +64,9 @@ const CLAUSULAS = {
     introProveedor:    "EL ARRENDADOR (Tz'unun AutoRentas) se compromete a:",
     obligacionesProveedor: [
       'Entregar el vehiculo en condiciones adecuadas de funcionamiento, seguridad y limpieza, con su documentacion vigente, de conformidad con el estado registrado en el documento o checklist de entrega correspondiente.',
-      'Mantener vigente el seguro correspondiente al vehiculo durante el periodo del arrendamiento, conforme a las condiciones, limites, exclusiones, procedimientos y demas disposiciones establecidas en la poliza, e informar a EL ARRENDATARIO sobre las condiciones generales de la cobertura y los deducibles que resulten aplicables.',
+      'Informar antes del inicio del arrendamiento si el vehiculo cuenta con cobertura de seguro y, cuando corresponda, facilitar sus condiciones, limites, exclusiones y deducibles vigentes para documentarlos en el anexo aplicable.',
       'Recibir el vehiculo al finalizar el arrendamiento y documentar, cuando corresponda, su estado de devolucion mediante checklist, fotografias u otros medios de verificacion.',
-      'Coordinar y dar seguimiento ante la compania aseguradora a los reclamos o eventos que correspondan, sin que ello implique que EL ARRENDADOR asuma los deducibles que contractualmente correspondan a EL ARRENDATARIO.',
+      'Cuando exista una poliza aplicable, coordinar y dar seguimiento ante la compania aseguradora a los reclamos o eventos que correspondan, sin que ello implique que EL ARRENDADOR asuma los deducibles que contractualmente correspondan a EL ARRENDATARIO.',
       'Atender las demas obligaciones que legal y contractualmente correspondan a EL ARRENDADOR en este contrato.',
       'Responder por los incumplimientos que le sean directamente imputables. Esta responsabilidad queda sujeta a las condiciones, limites, exclusiones y determinaciones de la poliza de seguro y a las circunstancias concretas del evento, sin que se entienda como una garantia ilimitada.',
     ],
@@ -82,7 +82,7 @@ const CLAUSULAS = {
       'Responder por la perdida de documentos, el robo derivado de negligencia y el uso indebido del vehiculo.',
     ],
     seguroParrafos: [
-      "Todos los vehiculos de Tz'unun AutoRentas cuentan con seguro vigente con cobertura integral, conforme a las condiciones, limites, exclusiones y demas disposiciones establecidas por la compania aseguradora. La tarifa del arrendamiento incluye dicha cobertura de seguro.",
+      'Las condiciones, alcance, exclusiones y deducibles de cualquier cobertura aplicable seran exclusivamente los indicados en la poliza vigente que corresponda al vehiculo y en el anexo entregado al cliente. Este contrato y la tarifa indicada no acreditan por si mismos la existencia de una poliza ni que su costo este incluido.',
       'En caso de accidente, dano, robo u otro evento cubierto que genere la aplicacion de un deducible conforme a la poliza, dicho deducible sera responsabilidad de EL ARRENDATARIO. La existencia de cobertura de seguro no elimina esta responsabilidad cuando, conforme a las condiciones de la poliza y a las circunstancias del evento, proceda su aplicacion. La tarifa del arrendamiento no contempla la absorcion, eliminacion ni reduccion del deducible.',
       'La determinacion de la cobertura, de las exclusiones aplicables y del monto del deducible correspondiente corresponde a las condiciones de la poliza y a la evaluacion de la aseguradora.',
       'Las situaciones no cubiertas se rigen por las exclusiones de la poliza. Cuando un evento quede fuera de cobertura, la responsabilidad de las partes se determinara conforme a este contrato y a las circunstancias concretas del evento.',
@@ -273,7 +273,7 @@ const EF = {
   concepto: 'renta', total_gtq: 0, metodo_pago: 'efectivo',
   anticipo: 0, condiciones_cancelacion: '',
   banco: 'Banrural', numero_cuenta: '', tipo_cuenta: 'Monetaria', titular: '',
-  deducible_colision: 5000, deducible_robo: 10000, deducible_terceros: 3000,
+  deducible_colision: '', deducible_robo: '', deducible_terceros: '',
   // Facturacion
   factura_nombre: '', factura_nit: 'CF',
   // Conductores (array serializado como JSON)
@@ -708,9 +708,9 @@ function buildContratoHTML(contrato, empresa = {}) {
     <table>
       <thead><tr><th>Tipo de siniestro</th><th>Deducible a cargo del arrendatario</th></tr></thead>
       <tbody>
-        <tr><td>Colisiones y vuelcos</td><td style="font-weight:700">Q ${fmt(contrato.deducible_colision||5000)}</td></tr>
-        <tr><td>Robo o hurto</td><td style="font-weight:700">Q ${fmt(contrato.deducible_robo||10000)}</td></tr>
-        <tr><td>Danos a terceros</td><td style="font-weight:700">Q ${fmt(contrato.deducible_terceros||3000)}</td></tr>
+        <tr><td>Colisiones y vuelcos</td><td style="font-weight:700">${Number(contrato.deducible_colision) > 0 ? `Q ${fmt(contrato.deducible_colision)}` : 'Segun poliza o anexo'}</td></tr>
+        <tr><td>Robo o hurto</td><td style="font-weight:700">${Number(contrato.deducible_robo) > 0 ? `Q ${fmt(contrato.deducible_robo)}` : 'Segun poliza o anexo'}</td></tr>
+        <tr><td>Danos a terceros</td><td style="font-weight:700">${Number(contrato.deducible_terceros) > 0 ? `Q ${fmt(contrato.deducible_terceros)}` : 'Segun poliza o anexo'}</td></tr>
       </tbody>
     </table>
     ${seguroTxt.slice(1).map(p => `<p style="font-size:10px;color:#64748B;margin-top:6px;line-height:1.6">${p}</p>`).join('')}
@@ -998,9 +998,9 @@ function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToa
         total_gtq:            parseFloat(f.total_gtq)            || 0,
         km_salida:            parseInt(f.km_salida)              || 0,
         km_retorno:           parseInt(f.km_retorno)             || 0,
-        deducible_colision:   parseFloat(f.deducible_colision)   || 5000,
-        deducible_robo:       parseFloat(f.deducible_robo)       || 10000,
-        deducible_terceros:   parseFloat(f.deducible_terceros)   || 3000,
+        deducible_colision:   parseFloat(f.deducible_colision)   || 0,
+        deducible_robo:       parseFloat(f.deducible_robo)       || 0,
+        deducible_terceros:   parseFloat(f.deducible_terceros)   || 0,
         // Campos UUID — null si están vacíos (nunca "")
         cliente_id:    uuid(f.cliente_id),
         vehiculo_id:   uuid(f.vehiculo_id),

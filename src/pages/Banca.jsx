@@ -298,7 +298,7 @@ function ImportadorBancario({ showToast, empId, cuentaAct, onImported, onClose }
   );
 }
 
-export default function PageBanca({ showToast, empId }) {
+export default function PageBanca({ showToast, empId, empresaNombre }) {
   const [cuentas,    setCuentas]    = useState([]);
   const [cuentaAct,  setCuentaAct]  = useState(null);
   const [loading,    setLoading]    = useState(true);
@@ -482,7 +482,7 @@ export default function PageBanca({ showToast, empId }) {
   return (
     <div>
       {exportar && (
-        <ModalExportar titulo="Estado de Cuenta Bancario" onClose={() => setExportar(false)}
+        <ModalExportar titulo="Estado de Cuenta Bancario" empresaNombre={empresaNombre} onClose={() => setExportar(false)}
           extraEncabezado={`Cuenta: ${cuentaAct.nombre} (${cuentaAct.banco || "N/A"}) · ${allMovs.length} movimientos · Generado ${new Date().toLocaleDateString("es-GT", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}`}
           datos={(() => {
             let run = parseFloat(cuentaAct?.saldo_inicial || 0);

@@ -440,7 +440,7 @@ function FormReserva({ initial, onSave, onCancel, empId }) {
 }
 
 // ─── Pagina principal ─────────────────────────────────────────────
-export default function PageReservas({ showToast, empId }) {
+export default function PageReservas({ showToast, empId, empresaNombre }) {
   const [vista, setVista]       = useState("lista");
   const [editItem, setEditItem] = useState(null);
   const [filtro, setFiltro]     = useState("todos");
@@ -532,7 +532,7 @@ export default function PageReservas({ showToast, empId }) {
   return (
     <div>
       {exportar && (
-        <ModalExportar titulo="Reservas" datos={rowsOrdenadas} campos={CAMPOS_EXP} onClose={() => setExportar(false)} />
+        <ModalExportar titulo="Reservas" empresaNombre={empresaNombre} datos={rowsOrdenadas} campos={CAMPOS_EXP} onClose={() => setExportar(false)} />
       )}
 
       {/* KPIs */}

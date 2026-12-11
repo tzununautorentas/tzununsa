@@ -3,7 +3,7 @@ import { T, S, dbGet, dbIns, dbUpd, dbDel } from '../config.js';
 import { Spinner, Empty, Fld, Paginador, Buscador, ModalExportar } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
-export default function PageClientes({ showToast, empId }) {
+export default function PageClientes({ showToast, empId, empresaNombre }) {
   const [vista, setVista]     = useState("lista");
   const [editItem, setEditItem] = useState(null);
   const [busqueda, setBusqueda] = useState("");
@@ -406,7 +406,7 @@ export default function PageClientes({ showToast, empId }) {
   return (
     <div>
       {showExport && (
-        <ModalExportar titulo="Clientes" datos={rows} campos={[
+        <ModalExportar titulo="Clientes" empresaNombre={empresaNombre} datos={rows} campos={[
           { key: 'codigo', label: 'Codigo' },
           { key: 'nombre', label: 'Nombre' },
           { key: 'tipo', label: 'Tipo' },

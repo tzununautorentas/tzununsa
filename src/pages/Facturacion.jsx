@@ -211,7 +211,7 @@ ${(r.numero_autorizacion || numDoc) ? `
 // ════════════════════════════════════════════════════════════════════
 // COMPONENTE PRINCIPAL
 // ════════════════════════════════════════════════════════════════════
-export default function PageFacturacion({ showToast, empId, userEmail }) {
+export default function PageFacturacion({ showToast, empId, userEmail, empresaNombre }) {
   const [vista,    setVista]    = useState('lista');
   const [editItem, setEditItem] = useState(null);
   const [saving,   setSaving]   = useState(false);
@@ -332,6 +332,21 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
       showToast("No se puede crear la factura sin cargar la configuración fiscal de la empresa activa", "err");
       return;
     }
+    const tasaIvaValida = configEmpresa.tasa_iva !== null
+      && configEmpresa.tasa_iva !== undefined
+      && configEmpresa.tasa_iva !== ""
+      && Number.isFinite(Number(configEmpresa.tasa_iva))
+      && Number(configEmpresa.tasa_iva) >= 0
+      && Number(configEmpresa.tasa_iva) <= 100;
+    const tasaCambioValida = configEmpresa.tasa_cambio !== null
+      && configEmpresa.tasa_cambio !== undefined
+      && configEmpresa.tasa_cambio !== ""
+      && Number.isFinite(Number(configEmpresa.tasa_cambio))
+      && Number(configEmpresa.tasa_cambio) > 0;
+    if (!tasaIvaValida || !tasaCambioValida) {
+      showToast("Completa la tasa de IVA y una tasa de cambio válida en la configuración de esta empresa antes de facturar.", "err");
+      return;
+    }
     if (saving) return;
     setSaving(true);
     let numero;
@@ -427,11 +442,19 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
 
     setSaving(true);
     try {
+      let numeroDocumento = String(f.numero_factura || f.numero || '').trim();
+      if (!numeroDocumento && !editItem?.id) {
+        numeroDocumento = await siguienteNumero("facturas", empId);
+      }
+      if (!numeroDocumento) {
+        showToast('No se puede guardar la factura sin un número asignado por la empresa activa.', 'err');
+        return;
+      }
       const payload = {
         empresa_id:     empId,
         emisor_id:      f.emisor_id        || null,
-        numero_factura: f.numero_factura || ('FEL-' + Date.now().toString().slice(-6)),
-        numero:         f.numero_factura || f.numero || ('FEL-' + Date.now().toString().slice(-6)),
+        numero_factura: numeroDocumento,
+        numero:         numeroDocumento,
         serie:          f.serie          || null,
         fecha:          f.fecha,
         fecha_hora_emision: f.fecha_hora_emision || null,
@@ -840,7 +863,7 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
     <div>
       {/* Modal exportar */}
       {exportar && (
-        <ModalExportar titulo="Facturas FEL" datos={rows.map(r => ({
+        <ModalExportar titulo="Facturas FEL" empresaNombre={empresaNombre} datos={rows.map(r => ({
           ...r,
           emisor_nombre: emisores.find(x => x.id === r.emisor_id)?.nombre_entidad || '',
         }))}
