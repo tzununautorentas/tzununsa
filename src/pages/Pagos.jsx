@@ -36,6 +36,7 @@ export default function PagePagos({ showToast, empId, userEmail }) {
     columns: ['numero', 'cliente_nombre', 'concepto', 'referencia', 'notas'],
     order: 'fecha.desc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => {

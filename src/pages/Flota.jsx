@@ -32,6 +32,7 @@ export default function PageFlota({ showToast, empId }) {
     columns: ['marca', 'modelo', 'placa', 'codigo', 'color', 'tipo', 'vin', 'notas'],
     order: 'codigo.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const ordenProp = { propio: 0, socio: 1, alquilado: 2 };

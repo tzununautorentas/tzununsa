@@ -43,6 +43,7 @@ export default function PageProveedores({ showToast, empId }) {
     columns: ['nombre', 'nit', 'telefono', 'email', 'direccion', 'contacto_nombre', 'contacto_tel', 'notas'],
     order: 'nombre.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => { setPage(1); }, [filtroTipo]);

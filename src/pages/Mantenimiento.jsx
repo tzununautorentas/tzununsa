@@ -54,6 +54,7 @@ export default function PageMantenimiento({ showToast, empId }) {
     columns: ['vehiculo_nombre', 'placa', 'tipo', 'descripcion', 'taller', 'mecanico', 'notas'],
     order: 'fecha.desc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const abrirEditar = r => {

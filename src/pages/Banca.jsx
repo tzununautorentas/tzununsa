@@ -355,6 +355,7 @@ export default function PageBanca({ showToast, empId }) {
     columns: ['concepto', 'referencia', 'descripcion', 'categoria', 'notas', 'tipo'],
     order: 'fecha.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => { loadCuentas(); }, [empId]);

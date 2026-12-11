@@ -27,6 +27,7 @@ export default function PageCatalogo({ showToast, empId }) {
     columns: ['nombre', 'codigo', 'tipo', 'descripcion', 'notas'],
     order: 'codigo.asc,nombre.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const abrirEditar = s => {
