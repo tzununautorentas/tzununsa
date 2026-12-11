@@ -38,9 +38,9 @@ async function generarCodigo(empId) {
 }
 
 // ─── Exportar PDF ─────────────────────────────────────────────────
-const exportarPDF = (rows) => {
+const exportarPDF = (rows, empresaNombre) => {
   const html = `<div style="padding:20px;font-size:11px">
-  <h2 style="color:#1B2D5C">Tz'unun AutoRentas — Empleados y Colaboradores</h2>
+  <h2 style="color:#1B2D5C">${empresaNombre || "Empresa activa"} — Empleados y Colaboradores</h2>
   <p>Total: ${rows.length} empleados — ${new Date().toLocaleDateString("es-GT")}</p>
   <table style="width:100%;border-collapse:collapse"><thead><tr style="background:#1B2D5C;color:#fff">${['Codigo','Nombre','Tipo','Puesto','Telefono','Estado','Salario/Dia'].map(h => `<th style="padding:6px 8px;text-align:left">${h}</th>`).join('')}</tr></thead>
   <tbody>${rows.map(r => `<tr><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${r.codigo||""}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${r.nombre}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${TIPOS[r.tipo]?.l||r.tipo}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${r.puesto||"—"}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${r.telefono||"—"}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">${ESTADOS[r.estado]?.l||r.estado}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0">Q ${fmt(r.tipo==="por_dia"?r.pago_diario:r.salario)}</td></tr>`).join("")}
@@ -49,17 +49,18 @@ const exportarPDF = (rows) => {
   generarPDF({ html, css, filename: `Empleados_${new Date().toISOString().slice(0, 10)}.pdf` });
 };
 
-const exportarExcel = (rows) => {
+const exportarExcel = (rows, empresaNombre) => {
   const cols = ["Codigo","Nombre","DPI","NIT","Tipo","Puesto","Telefono","Email","Estado","Salario","Pago Diario","Fecha Ingreso"];
   const keys = ["codigo","nombre","dpi","nit","tipo","puesto","telefono","email","estado","salario","pago_diario","fecha_ingreso"];
   const bom = "\uFEFF";
   const csv = [cols.join(","), ...rows.map(r => keys.map(k => `"${String(r[k]||"").replace(/"/g,'""')}"`).join(","))].join("\n");
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([bom+csv],{type:"text/csv;charset=utf-8;"})), download:"Empleados_Tzunun.csv" });
+  const nombreEmpresa = (empresaNombre || "Empresa_activa").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([bom+csv],{type:"text/csv;charset=utf-8;"})), download:`Empleados_${nombreEmpresa}.csv` });
   a.click(); URL.revokeObjectURL(a.href);
 };
 
 // ════════════════════════════════════════════════════════════════════
-export default function PageEmpleados({ showToast, empId }) {
+export default function PageEmpleados({ showToast, empId, empresaNombre }) {
   const [vista,    setVista]    = useState("lista");   // lista | form | detalle
   const [editItem, setEditItem] = useState(null);
   const [selItem,  setSelItem]  = useState(null);
@@ -84,6 +85,7 @@ export default function PageEmpleados({ showToast, empId }) {
     columns: ['nombre', 'codigo', 'telefono', 'puesto', 'dpi', 'nit', 'email', 'direccion', 'notas'],
     order: 'nombre.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => { setPage(1); }, [filtroTipo, filtroEst]);
@@ -422,10 +424,10 @@ export default function PageEmpleados({ showToast, empId }) {
           <button onClick={reload} style={{ ...S.btn("ghost"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
             <IconRefresh size={13} /> Actualizar
           </button>
-          <button onClick={() => exportarPDF(data)} style={{ ...S.btn("ghost"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+          <button onClick={() => exportarPDF(data, empresaNombre)} style={{ ...S.btn("ghost"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
             <IconPDF size={13} /> PDF
           </button>
-          <button onClick={() => exportarExcel(data)} style={{ ...S.btn("ghost"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+          <button onClick={() => exportarExcel(data, empresaNombre)} style={{ ...S.btn("ghost"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
             <IconExcel size={13} /> Excel
           </button>
           <button onClick={abrirNuevo} style={{ ...S.btn("primary"), display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>

@@ -1,20 +1,27 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiFetch, filtroEmpresa } from '../config.js';
 
-export function usePaginacion({ table, query = '', search = '', columns = [], pageSize: ps = 25, order = 'created_at.desc', empresaId = null }) {
+export function usePaginacion({ table, query = '', search = '', columns = [], pageSize: ps = 25, order = 'created_at.desc', empresaId = null, onError = null }) {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(ps);
   const prevSearch = useRef(search);
-  const paramsRef = useRef({ table, query, search, columns, page, pageSize, order, empresaId });
-  paramsRef.current = { table, query, search, columns, page, pageSize, order, empresaId };
+  const prevEmpresaId = useRef(empresaId);
+  const paramsRef = useRef({ table, query, search, columns, page, pageSize, order, empresaId, onError });
+  paramsRef.current = { table, query, search, columns, page, pageSize, order, empresaId, onError };
 
   const loadKey = [table, query, search, page, pageSize, order, empresaId, JSON.stringify(columns)].join('|');
 
   const load = useCallback(async () => {
     const p = paramsRef.current;
+    if (!p.empresaId) {
+      setData([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       let q = p.query ? `&${p.query}` : '';
@@ -35,14 +42,30 @@ export function usePaginacion({ table, query = '', search = '', columns = [], pa
       const d = await r.json();
       setData(Array.isArray(d) ? d : []);
       setTotal(totalCount);
-    } catch {
+    } catch (error) {
+      setData([]);
+      setTotal(0);
+      if (p.onError) p.onError(error);
+      else console.error(`No se pudo cargar ${p.table}`, error);
+    } finally {
+      setLoading(false);
+    }
+  }, [loadKey]);
+
+  useEffect(() => {
+    if (String(prevEmpresaId.current || "") !== String(empresaId || "")) {
+      prevEmpresaId.current = empresaId;
       setData([]);
       setTotal(0);
     }
-    setLoading(false);
-  }, [loadKey]);
-
-  useEffect(() => { load(); }, [load]);
+    if (!empresaId) {
+      setData([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
+    load();
+  }, [empresaId, load]);
 
   useEffect(() => {
     if (search !== prevSearch.current) {

@@ -1,6 +1,6 @@
 // src/pages/Reservas.jsx
 import React, { useState, useEffect } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, CATALOGO, GT, EST_RES, FLUJO_RES, siguienteNumero, ordenarNumeracion } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, GT, EST_RES, FLUJO_RES, siguienteNumero, ordenarNumeracion } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, BuscadorCliente, Paginador, Buscador } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
@@ -64,36 +64,63 @@ function FormReserva({ initial, onSave, onCancel, empId }) {
   const sf = (k, v) => setF(p => ({ ...p, [k]: v }));
 
   useEffect(() => {
+    let cancel = false;
+    if (!empId) { setFlotaVehiculos([]); return () => { cancel = true; }; }
     (async () => {
       try {
-        const res = await dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,tarifa_dia,tarifa_semana,tarifa_mes&estado=eq.disponible&limit=100`);
-        if (res) setFlotaVehiculos(res);
+        const res = await dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,estado,tarifa_dia,tarifa_semana,tarifa_mes&limit=100`);
+        if (!cancel) setFlotaVehiculos(Array.isArray(res) ? res : []);
       } catch {}
     })();
+    return () => { cancel = true; };
   }, [empId]);
 
   useEffect(() => {
+    let cancel = false;
+    if (!empId) { setEmpleados([]); return () => { cancel = true; }; }
     (async () => {
       try {
         const res = await dbGet("empleados", `&empresa_id=eq.${empId}&select=id,nombre,puesto,estado&estado=eq.activo&order=nombre.asc&limit=200`);
-        if (res) setEmpleados(res);
+        if (!cancel) setEmpleados(Array.isArray(res) ? res : []);
       } catch {}
     })();
-  }, []);
+    return () => { cancel = true; };
+  }, [empId]);
+
+  useEffect(() => {
+    if (!empId || initial) return;
+    let cancel = false;
+    dbGet("empresas", `&select=tasa_iva,tasa_cambio,pago_def&id=eq.${empId}`)
+      .then(rows => {
+        if (cancel || !rows?.[0]) return;
+        const settings = rows[0];
+        const numberOr = (value, fallback) =>
+          value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+            ? Number(value)
+            : fallback;
+        setF(prev => ({
+          ...prev,
+          tasa_iva: prev.tasa_iva === EMPTY_R.tasa_iva ? numberOr(settings.tasa_iva, prev.tasa_iva) : prev.tasa_iva,
+          tasa_cambio: prev.tasa_cambio === EMPTY_R.tasa_cambio ? numberOr(settings.tasa_cambio, prev.tasa_cambio) : prev.tasa_cambio,
+          metodo_pago: prev.metodo_pago === EMPTY_R.metodo_pago ? settings.pago_def || prev.metodo_pago : prev.metodo_pago,
+        }));
+      });
+    return () => { cancel = true; };
+  }, [empId, initial]);
 
   const fromCotizacion = f.cotizacion_id && parseFloat(f.subtotal) > 0;
 
   // Si la reserva viene de una cotizacion, usar valores heredados (no recalcular)
   const dias = fromCotizacion ? f.dias : calcDias(f.fecha_inicio, f.fecha_fin, f.hora_entrega, f.hora_regreso);
-  const vehCat  = CATALOGO.find(v => v.nombre === f.vehiculo_nombre);
   const vehFlota = flotaVehiculos.find(v => `${v.marca||""} ${v.modelo||""}`.trim() === f.vehiculo_nombre);
-  const veh = vehCat || (vehFlota && parseFloat(vehFlota.tarifa_dia) > 0 ? { ...vehFlota, dia: parseFloat(vehFlota.tarifa_dia), sem: parseFloat(vehFlota.tarifa_semana)||parseFloat(vehFlota.tarifa_dia), mes: parseFloat(vehFlota.tarifa_mes)||parseFloat(vehFlota.tarifa_dia) } : null);
+  const veh = vehFlota && parseFloat(vehFlota.tarifa_dia) > 0 ? { ...vehFlota, dia: parseFloat(vehFlota.tarifa_dia), sem: parseFloat(vehFlota.tarifa_semana)||parseFloat(vehFlota.tarifa_dia), mes: parseFloat(vehFlota.tarifa_mes)||parseFloat(vehFlota.tarifa_dia) } : null;
   const tarifa = fromCotizacion ? (f.dias > 0 ? f.subtotal / f.dias : 0) : (veh ? (dias >= 30 ? veh.mes : dias >= 8 ? veh.sem : veh.dia) : 0);
   const sub  = fromCotizacion ? f.subtotal : dias * tarifa;
   const iva  = fromCotizacion ? f.total_iva : Math.round(sub * (f.tasa_iva / 100) * 100) / 100;
   const tot  = fromCotizacion ? f.total_gtq : sub + iva;
 
   const guardar = async () => {
+    if (!empId) { alert("Selecciona una empresa antes de guardar la reserva"); return; }
     if (!f.cliente_nombre.trim() || !f.fecha_inicio) {
       alert("Cliente y fecha inicio son requeridos"); return;
     }
@@ -241,14 +268,11 @@ function FormReserva({ initial, onSave, onCancel, empId }) {
               <Fld label="VEHICULO">
                 <select style={S.sel} value={f.vehiculo_nombre} onChange={e => sf("vehiculo_nombre", e.target.value)}>
                   <option value="">Sin asignar</option>
-                  <optgroup label="Catalogo">
-                    {CATALOGO.map(v => <option key={"cat_"+v.id} value={v.nombre}>{v.nombre} — Q{fmt(v.dia)}/dia</option>)}
-                  </optgroup>
                   {flotaVehiculos.length > 0 && (
-                    <optgroup label="Flota">
+                    <optgroup label="Flota de la empresa activa">
                       {flotaVehiculos.map(v => {
                         const nom = `${v.marca||""} ${v.modelo||""}`.trim();
-                        if (!nom) return null;
+                        if (!nom || (v.estado !== "disponible" && nom !== f.vehiculo_nombre)) return null;
                         const p = parseFloat(v.tarifa_dia) > 0 ? ` — Q${fmt(v.tarifa_dia)}/dia` : "";
                         return <option key={"fl_"+nom} value={nom}>{nom}{p}</option>;
                       })}
@@ -470,6 +494,7 @@ export default function PageReservas({ showToast, empId }) {
     columns: ['cliente_nombre', 'numero', 'vehiculo_nombre', 'vehiculo_id', 'destino', 'origen', 'departamento', 'municipio', 'conductor_nombre', 'notas'],
     order: 'created_at.desc.nullslast',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const rowsOrdenadas = ordenarNumeracion(rows, "fecha_inicio");

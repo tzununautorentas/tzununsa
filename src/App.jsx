@@ -2,6 +2,7 @@ import React, { useState, useEffect, Component } from "react";
 import { T, S, getEmpresasAutorizadas, getEsSuperAdminUI } from "./config.js";
 import { getSession, onAuth, signIn, logout, getUserEmail, resetPasswordForEmail, updatePassword, hasRecoverySession, procesarEnlaceRecuperacion } from "./services/session.js";
 import { esEmailValido, mensajeSolicitudNeutral, RECOVERY_PATH } from "./services/recuperacion.js";
+import { setEmpresaActivaId } from "./services/empresaScope.js";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import { ThemeProvider, useTheme } from "./config/theme.jsx";
 import { NotificacionesBell } from "./components/Notificaciones.jsx";
@@ -226,8 +227,18 @@ function ModIcon({ mod, size = 52 }) {
 }
 
 // ─── Render de pagina ─────────────────────────────────────────────
-function RenderPage({ pag, empId, showToast, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa }) {
-  const p = { showToast, empId, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa };
+function SinEmpresaActiva() {
+  return (
+    <div style={{ ...S.card, margin: 16, textAlign: "center" }}>
+      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Selecciona una empresa</div>
+      <div style={{ color: T.sub, fontSize: 12 }}>No hay una empresa activa autorizada para consultar sus datos.</div>
+    </div>
+  );
+}
+
+function RenderPage({ pag, empId, empresaActiva, showToast, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa }) {
+  if (!empId && pag !== "configuracion") return <SinEmpresaActiva />;
+  const p = { showToast, empId, empresaNombre: empresaActiva?.nombre || "", userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa };
   const pages = {
     dashboard:     <PageDashboard     {...p} />,
     calculadora:   <PageCalculadora   {...p} />,
@@ -397,8 +408,10 @@ function LayoutMovil({ pag, setPag, empId, showToast, toast, handleLogout, userE
       {/* Contenido */}
       <div style={{ flex: 1, overflowY: "auto", padding: "14px" }}>
         {onHome
-          ? <PageDashboard empId={empId} />
-          : <ErrBoundary><RenderPage pag={pag} empId={empId} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} /></ErrBoundary>
+          ? empId
+            ? <PageDashboard key={empId} empId={empId} empresaNombre={empresaActiva?.nombre || ""} />
+            : <SinEmpresaActiva />
+          : <ErrBoundary><RenderPage key={empId || "sin-empresa"} pag={pag} empId={empId} empresaActiva={empresaActiva} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} /></ErrBoundary>
         }
       </div>
 
@@ -687,7 +700,7 @@ function LayoutDesktop({ pag, setPag, empId, showToast, toast, handleLogout, use
         {/* Pagina activa */}
         <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
           <ErrBoundary>
-            <RenderPage pag={pag} empId={empId} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} />
+            <RenderPage key={empId || "sin-empresa"} pag={pag} empId={empId} empresaActiva={empresaActiva} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} />
           </ErrBoundary>
         </div>
       </div>
@@ -767,6 +780,7 @@ function AppContent() {
       let persistida = null;
       try { persistida = localStorage.getItem(EMPRESA_CLAVE); } catch {}
       const activa = lista.find(e => String(e.id) === String(persistida)) || lista[0] || null;
+      setEmpresaActivaId(activa?.id);
       setEmpresaActiva(activa);
       setEmpId(activa ? activa.id : null);
       if (activa) { try { localStorage.setItem(EMPRESA_CLAVE, activa.id); } catch {} }
@@ -806,7 +820,10 @@ function AppContent() {
         // Si Supabase emite PASSWORD_RECOVERY, mostramos la pantalla dedicada.
         if (event === "PASSWORD_RECOVERY") { setRecovery(true); }
         setUserEmail(session?.user?.email || "");
-        if (event === "SIGNED_OUT") setAuthed(false);
+        if (event === "SIGNED_OUT") {
+          setEmpresaActivaId(null);
+          setAuthed(false);
+        }
         else if (session) setAuthed(true);
       });
       unsub = sub?.data?.subscription?.unsubscribe || sub?.data?.unsubscribe || sub?.unsubscribe;
@@ -831,6 +848,7 @@ function AppContent() {
 
   const handleLogout = async () => {
     try { localStorage.removeItem(EMPRESA_CLAVE); } catch {}
+    setEmpresaActivaId(null);
     setEmpresaActiva(null);
     setEmpId(null);
     setEmpresasAutorizadas([]);
@@ -842,6 +860,7 @@ function AppContent() {
     const id = sel && typeof sel === "object" ? sel.id : sel;
     const nex = (sel && typeof sel === "object" ? sel : empresasAutorizadas.find(e => String(e.id) === String(sel)));
     if (!nex || !id) return;
+    setEmpresaActivaId(id);
     setEmpresaActiva(nex);
     setEmpId(id);
     try { localStorage.setItem(EMPRESA_CLAVE, id); } catch {}

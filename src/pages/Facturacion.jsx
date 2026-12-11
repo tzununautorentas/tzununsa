@@ -62,8 +62,8 @@ const generarQRdata = (texto) => new Promise((resolve, reject) => {
 // ─── Imprimir factura (PDF FEL) ────────────────────────────────────
 const imprimirFactura = async (r, emisor) => {
   const em = emisor || {};
-  const nombreEnt = em.nombre_entidad || 'Tz\'unun AutoRentas';
-  const dirEnt    = em.direccion || 'Guatemala City, Guatemala';
+  const nombreEnt = em.nombre_entidad || r.nombre_emisor || '';
+  const dirEnt    = em.direccion || r.direccion_emisor || '';
   const nitEnt    = em.nit || r.nit_emisor || '';
   const telEnt    = em.telefono || '';
   const propietario = em.responsable || '';
@@ -76,6 +76,8 @@ const imprimirFactura = async (r, emisor) => {
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'Arial',sans-serif;padding:32px;font-size:11px;color:#1E293B;background:#fff}
 .header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:24px;padding-bottom:20px;border-bottom:3px solid #1B2D5C}
+.logo-area{display:flex;align-items:flex-start;gap:12px}
+.logo-area img{max-width:90px;max-height:64px;object-fit:contain}
 .logo-area h1{color:#1B2D5C;font-size:20px;font-weight:800;margin-bottom:4px}
 .logo-area p{color:#64748B;font-size:10px}
 .factura-info{text-align:right}
@@ -123,12 +125,15 @@ td{padding:8px 12px;border-bottom:1px solid #E2E8F0;font-size:11px}
   const html = `
 <div class="header">
   <div class="logo-area">
-    <h1>${nombreEnt}</h1>
-    ${propietario ? `<p style="font-weight:700;color:#1B2D5C">Propietario: ${propietario}</p>` : ''}
-    ${em.eslogan ? `<p>${em.eslogan}</p>` : ''}
-    <p>${dirEnt}</p>
-    ${nitEnt ? `<p>NIT: ${nitEnt}</p>` : ''}
-    ${telEnt ? `<p>Tel: ${telEnt}</p>` : ''}
+    ${em.logo_url ? `<img src="${em.logo_url}" alt="${nombreEnt}" />` : ''}
+    <div>
+      <h1>${nombreEnt}</h1>
+      ${propietario ? `<p style="font-weight:700;color:#1B2D5C">Propietario: ${propietario}</p>` : ''}
+      ${em.eslogan ? `<p>${em.eslogan}</p>` : ''}
+      ${dirEnt ? `<p>${dirEnt}</p>` : ''}
+      ${nitEnt ? `<p>NIT: ${nitEnt}</p>` : ''}
+      ${telEnt ? `<p>Tel: ${telEnt}</p>` : ''}
+    </div>
   </div>
   <div class="factura-info">
     <div class="num">FACTURA ${r.tipo_dte || 'FEL'}</div>
@@ -197,7 +202,7 @@ ${(r.numero_autorizacion || numDoc) ? `
   </div>
 </div>
 <div class="footer">
-  Documento generado por Tz'unun AutoRentas &nbsp;|&nbsp;
+  ${nombreEnt} &nbsp;|&nbsp;
   ${new Date().toLocaleDateString('es-GT', { day:'2-digit', month:'long', year:'numeric' })}
 </div>`;
   generarPDF({ html, css, filename: `FEL_${numDoc.replace(/[^A-Za-z0-9_-]/g, '')}.pdf` });
@@ -219,6 +224,8 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
   const [showPDF,  setShowPDF]  = useState(false);
   const [emisores, setEmisores] = useState([]);
   const [cuentas,  setCuentas]  = useState([]);
+  const [configEmpresa, setConfigEmpresa] = useState(null);
+  const [configEmpresaLista, setConfigEmpresaLista] = useState(false);
   const [f,        setF]        = useState({ ...EF });
   const sf = (k, v) => setF(p => ({ ...p, [k]: v }));
   const queryFact = [
@@ -232,6 +239,7 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
     columns: ['cliente_nombre', 'cliente_nit', 'numero_factura', 'numero', 'serie', 'descripcion', 'numero_autorizacion'],
     order: 'created_at.desc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => {
@@ -241,6 +249,25 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
     dbGet("cuentas_bancarias", `&empresa_id=eq.${empId}&select=id,banco,numero_cuenta`).then(d => {
       setCuentas(Array.isArray(d) ? d : []);
     });
+  }, [empId]);
+
+  useEffect(() => {
+    let cancel = false;
+    setConfigEmpresa(null);
+    setConfigEmpresaLista(false);
+    if (!empId) return () => { cancel = true; };
+    dbGet("empresas", `&select=tasa_iva,tasa_cambio,moneda_def,pago_def&id=eq.${empId}`)
+      .then(rows => {
+        if (cancel) return;
+        setConfigEmpresa(Array.isArray(rows) ? rows[0] || null : null);
+        setConfigEmpresaLista(true);
+      })
+      .catch(error => {
+        if (cancel) return;
+        setConfigEmpresaLista(true);
+        showToast("No se pudo cargar la configuración fiscal de la empresa activa: " + (error && error.message ? error.message : String(error)), "err");
+      });
+    return () => { cancel = true; };
   }, [empId]);
 
   const emisorDeUsuario = () => {
@@ -301,8 +328,24 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
 
   // ─── Abrir nuevo ──────────────────────────────────────────────
   const abrirNuevo = () => {
+    if (!configEmpresaLista || !configEmpresa) {
+      showToast("No se puede crear la factura sin cargar la configuración fiscal de la empresa activa", "err");
+      return;
+    }
     const numero = 'FEL-' + Date.now().toString().slice(-6);
-    setF({ ...EF, numero_factura: numero, numero: numero, fecha: today(), emisor_id: emisorDeUsuario() });
+    const tasaIva = Number(configEmpresa.tasa_iva);
+    const tasaCambio = Number(configEmpresa.tasa_cambio);
+    setF({
+      ...EF,
+      numero_factura: numero,
+      numero,
+      fecha: today(),
+      moneda: configEmpresa.moneda_def || EF.moneda,
+      tasa_cambio: Number.isFinite(tasaCambio) ? tasaCambio : EF.tasa_cambio,
+      tasa_iva: Number.isFinite(tasaIva) ? tasaIva : EF.tasa_iva,
+      metodo_pago: configEmpresa.pago_def || EF.metodo_pago,
+      emisor_id: emisorDeUsuario(),
+    });
     setEditItem(null);
     setVista('form');
   };

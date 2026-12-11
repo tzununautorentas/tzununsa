@@ -1,5 +1,6 @@
 // --- SUPABASE ---
 import { initAuth, getAccessToken, refreshSession, signIn, logout, getUserId, resetPasswordForEmail, updatePassword, hasRecoverySession, procesarEnlaceRecuperacion, onAuth } from "./services/session.js";
+import { aplicarEmpresaActiva } from "./services/empresaScope.js";
 
 export const SB = import.meta.env.VITE_SB_URL;
 export const SK = import.meta.env.VITE_SB_KEY;
@@ -14,9 +15,10 @@ initAuth(SB, SK);
 // Sin sesión: solo apikey (sin Bearer con anon key). 401 con token → refresh UNA vez → retry; si falla el refresh, logout.
 export async function apiFetch(path, opts = {}) {
   const { extraHeaders, ...rest } = opts;
-  const url = /:\/\//.test(path)
+  const rawUrl = /:\/\//.test(path)
     ? path
     : `${SB}/rest/v1${path.startsWith("/") ? path : "/" + path}`;
+  const { url, options } = aplicarEmpresaActiva(rawUrl, rest);
   const token = await getAccessToken();
   const headers = {
     apikey: SK,
@@ -25,7 +27,7 @@ export async function apiFetch(path, opts = {}) {
     ...(rest.headers || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const exec = () => fetch(url, { ...rest, headers });
+  const exec = () => fetch(url, { ...options, headers });
   let r = await exec();
   if (r.status === 401 && token) {
     const rf = await refreshSession();
@@ -438,26 +440,6 @@ export const TIPOS_SERVICIO = [
   'Traslado / viaje',
   'Otro',
 ];
-
-// --- CATALOGO DE VEHICULOS ---
-export const CATALOGO = [
-  { id:"c1", nombre:"Hyundai Verna (Sedan)",    tipo:"Sedan",    dia:300,  sem:275,  mes:250,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c2", nombre:"Toyota RAV4 Hibrida",      tipo:"SUV",      dia:600,  sem:575,  mes:550,  cap:5,  aire:true, trans:"Automática" },
-  { id:"c3", nombre:"Suzuki XL7 3 filas",       tipo:"SUV",      dia:550,  sem:500,  mes:450,  cap:7,  aire:true, trans:"Automática" },
-  { id:"c4", nombre:"Suzuki Jimny 4x4",         tipo:"SUV",      dia:550,  sem:500,  mes:450,  cap:4,  aire:true, trans:"Manual" },
-  { id:"c5", nombre:"Mitsubishi L200 4x4",      tipo:"Pickup",   dia:550,  sem:500,  mes:450,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c6", nombre:"Mahindra Pickup 4x4",      tipo:"Pickup",   dia:550,  sem:500,  mes:450,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c7", nombre:"Nissan Urvan 16p",         tipo:"Microbus", dia:750,  sem:700,  mes:650,  cap:16, aire:true, trans:"Manual" },
-  { id:"c8", nombre:"Bus tipo County",          tipo:"Bus",      dia:1000, sem:950,  mes:900,  cap:30, aire:true, trans:"Manual" },
-  { id:"c9", nombre:"Bus Pullman",              tipo:"Bus",      dia:2000, sem:2000, mes:2000, cap:45, aire:true, trans:"Automática" },
-];
-
-export const tarifaVeh = (v, dias) => {
-  if (!v) return 0;
-  if (dias >= 30) return v.mes;
-  if (dias >= 8)  return v.sem;
-  return v.dia;
-};
 
 // --- RUTAS (Guatemala) ---
 export const RUTAS = [

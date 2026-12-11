@@ -24,11 +24,13 @@ export default function PageClientes({ showToast, empId }) {
     columns: ['nombre', 'codigo', 'nit', 'telefono', 'email', 'direccion', 'contacto', 'notas'],
     order: 'codigo.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   useEffect(() => {
-    dbGet("clientes", "&select=codigo").then(d => setAllCodes(Array.isArray(d) ? d : []));
-  }, []);
+    if (!empId) { setAllCodes([]); return; }
+    dbGet("clientes", `&empresa_id=eq.${empId}&select=codigo`).then(d => setAllCodes(Array.isArray(d) ? d : []));
+  }, [empId]);
 
   const genCodigo = () => {
     let max = 0;

@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect } from 'react';
-import { T, S, fmt, dbGet, dbIns, dbUpd, dbDel, CATALOGO, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
+import { T, S, fmt, dbGet, dbIns, dbUpd, dbDel, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
 import { Spinner, Fld } from '../components/shared.jsx';
 
 const SECCIONES = [

@@ -670,6 +670,7 @@ function ModGastos({ empId, showToast, vehiculos, reservas, empleados, proveedor
     columns: ['descripcion', 'proveedor', 'empleado_nombre', 'numero_factura', 'categoria', 'referencia', 'notas', 'vehiculo_nombre'],
     order: 'fecha.desc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   // ── Flujo de aprobaciones ──
@@ -962,8 +963,14 @@ function ModProveedores({ empId, showToast }) {
   const [f, setF]             = useState({ ...EFP });
   const sf = (k, v) => setF(p => ({ ...p, [k]: v }));
 
-  const load = async () => { setLoading(true); const d = await dbGet('proveedores'); setRows(Array.isArray(d) ? d : []); setLoading(false); };
-  useEffect(() => { load(); }, []);
+  const load = async () => {
+    if (!empId) { setRows([]); setLoading(false); return; }
+    setLoading(true);
+    const d = await dbGet('proveedores', `&empresa_id=eq.${empId}`);
+    setRows(Array.isArray(d) ? d : []);
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, [empId]);
 
   const guardar = async () => {
     if (!f.nombre.trim()) { showToast('Nombre requerido', 'err'); return; }
@@ -1056,11 +1063,19 @@ export default function PageGastos({ showToast, empId, userEmail }) {
   const [emisores,  setEmisores]    = useState([]);
 
   const cargarDatos = useCallback(async () => {
+  if (!empId) {
+    setVehiculos([]);
+    setReservas([]);
+    setProveedores([]);
+    setEmpleados([]);
+    setEmisores([]);
+    return;
+  }
   const [v, r, p, e, em] = await Promise.all([
-    dbGet('vehiculos', '&select=id,marca,modelo,placa'),
-    dbGet('reservas', '&estado=in.(confirmada,en_curso)&select=id,numero,cliente_nombre'),
-    dbGet('proveedores', '&select=id,nombre,nit,tipo&order=nombre.asc'),
-    dbGet('empleados', '&select=id,nombre').catch(() => []),
+    dbGet('vehiculos', `&empresa_id=eq.${empId}&select=id,marca,modelo,placa`),
+    dbGet('reservas', `&empresa_id=eq.${empId}&estado=in.(confirmada,en_curso)&select=id,numero,cliente_nombre`),
+    dbGet('proveedores', `&empresa_id=eq.${empId}&select=id,nombre,nit,tipo&order=nombre.asc`),
+    dbGet('empleados', `&empresa_id=eq.${empId}&select=id,nombre`).catch(() => []),
     dbGet('emisores', `&empresa_id=eq.${empId}&select=id,nombre_entidad,nit,user_email,activo&order=nombre_entidad.asc`).catch(() => []),
   ]);
   setVehiculos(Array.isArray(v) ? v : []);
@@ -1068,7 +1083,7 @@ export default function PageGastos({ showToast, empId, userEmail }) {
   setProveedores(Array.isArray(p) ? p : []);
   setEmpleados(Array.isArray(e) ? e : []);
   setEmisores(Array.isArray(em) ? em : []);
-  }, []);
+  }, [empId]);
 
   useEffect(() => { cargarDatos(); }, [cargarDatos]);
 

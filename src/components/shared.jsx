@@ -304,8 +304,13 @@ export function BuscadorCliente({ value, onChange, onSelect, empId }) {
   const ref = useRef(null);
 
   useEffect(() => {
-    dbGet("clientes", "&order=nombre.asc").then(d => setClientes(Array.isArray(d) ? d : []));
-  }, []);
+    if (!empId) {
+      setClientes([]);
+      return;
+    }
+    dbGet("clientes", `&empresa_id=eq.${empId}&order=nombre.asc`)
+      .then(d => setClientes(Array.isArray(d) ? d : []));
+  }, [empId]);
 
   useEffect(() => {
     const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -318,7 +323,7 @@ export function BuscadorCliente({ value, onChange, onSelect, empId }) {
     : clientes.slice(0, 8);
 
   const agregar = async () => {
-    if (!newNombre.trim()) return;
+    if (!empId || !newNombre.trim()) return;
     setSaving(true);
     const r = await dbIns("clientes", { nombre: newNombre, tipo: "empresa", empresa_id: empId });
     if (!r.error) {

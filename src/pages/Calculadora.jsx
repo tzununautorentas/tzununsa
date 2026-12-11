@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { T, S, fmt, dbIns, dbGet, today, CATALOGO, siguienteNumero } from '../config.js';
+import React, { useState, useEffect, useRef } from 'react';
+import { T, S, fmt, dbIns, dbGet, today, siguienteNumero } from '../config.js';
 import { Fld, BuscadorCliente } from '../components/shared.jsx';
 import PlanificadorRutas from '../components/PlanificadorRutas.jsx';
 import ItinerarioServicio, { generarDescripcionDesdeItinerario, calcularTotalesItinerario, itinerarioToFlat } from '../components/ItinerarioServicio.jsx';
@@ -12,24 +12,28 @@ const calcDias = (fi, ff, hi = "09:00", hf = "09:00") => {
   return Math.max(1, diff);
 };
 
-const generarSaludo = (tipo, nombre) => {
+const errorMessage = error => error && error.message ? error.message : String(error);
+
+const generarSaludo = (tipo, nombre, empresaNombre) => {
   const nom = nombre || "";
+  const empresa = empresaNombre || "nuestra empresa";
   switch (tipo) {
     case 'persona':
       const pn = nom.trim().split(/\s+/)[0] || "";
-      return (pn.endsWith("a") ? "Estimada " : "Estimado ") + nom + ": Agradecemos su confianza en Transportes Tz'unun. Nos complace presentar la siguiente propuesta de servicio elaborada conforme a su requerimiento.";
+      return (pn.endsWith("a") ? "Estimada " : "Estimado ") + nom + `: Agradecemos su confianza en ${empresa}. Nos complace presentar la siguiente propuesta de servicio elaborada conforme a su requerimiento.`;
     case 'empresa':
-      return "Estimados representantes de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Agradecemos la oportunidad de presentar nuestra propuesta de movilidad y log\u00edstica para el servicio solicitado.";
+      return "Estimados representantes de " + nom + `: Reciban un cordial saludo de ${empresa}. Agradecemos la oportunidad de presentar nuestra propuesta de servicios para el servicio solicitado.`;
     case 'gobierno':
-      return "Distinguidos representantes de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Agradecemos la oportunidad de presentar nuestra propuesta de servicios de transporte institucional.";
+      return "Distinguidos representantes de " + nom + `: Reciban un cordial saludo de ${empresa}. Agradecemos la oportunidad de presentar nuestra propuesta de servicios para el servicio solicitado.`;
     case 'ong':
-      return "Estimados representantes de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Agradecemos la oportunidad de presentar nuestra propuesta de movilidad y log\u00edstica para el servicio solicitado.";
+      return "Estimados representantes de " + nom + `: Reciban un cordial saludo de ${empresa}. Agradecemos la oportunidad de presentar nuestra propuesta de servicios para el servicio solicitado.`;
     default:
-      return "Estimados se\u00f1ores de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Nos complace presentar nuestra propuesta de servicios de movilidad.";
+      return "Estimados se\u00f1ores de " + nom + `: Reciban un cordial saludo de ${empresa}. Nos complace presentar nuestra propuesta de servicios.`;
   }
 };
 
-export default function PageCalculadora({ showToast, empId }) {
+export default function PageCalculadora({ showToast, empId, empresaNombre }) {
+  const showToastRef = useRef(showToast);
   const [tab, setTab]       = useState("renta");
   const [cli, setCli]       = useState("");
   const [clienteNit, setClienteNit]   = useState("");
@@ -64,17 +68,54 @@ export default function PageCalculadora({ showToast, empId }) {
   const [horaEntrega, setHoraEntrega] = useState("09:00");
   const [horaRegreso, setHoraRegreso] = useState("09:00");
 
+  useEffect(() => {
+    showToastRef.current = showToast;
+  }, [showToast]);
+
   const agregarPartida = () => setPartidasRenta(p => [...p, { _id: Date.now() + Math.random(), descripcion: "", cantidad: 1, precio: 0 }]);
   const editarPartida = (id, campo, val) => setPartidasRenta(p => p.map(i => i._id === id ? { ...i, [campo]: val } : i));
   const eliminarPartida = (id) => setPartidasRenta(p => p.filter(i => i._id !== id));
 
   useEffect(() => {
+    let cancel = false;
+    if (!empId) {
+      setFlotaVehiculos([]);
+      return () => { cancel = true; };
+    }
     (async () => {
-      try {
-        const res = await dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,tarifa_dia,tarifa_semana,tarifa_mes,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion,foto_url&estado=eq.disponible&limit=100`);
-        if (res) setFlotaVehiculos(res);
-      } catch {}
+      const [vehiculosResult, empresaResult] = await Promise.allSettled([
+        dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,tarifa_dia,tarifa_semana,tarifa_mes,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion,foto_url&estado=eq.disponible&limit=100`),
+        dbGet("empresas", `&select=tasa_iva,tasa_cambio,pago_def&id=eq.${empId}`),
+      ]);
+      if (cancel) return;
+      if (vehiculosResult.status === "fulfilled") {
+        setFlotaVehiculos(Array.isArray(vehiculosResult.value) ? vehiculosResult.value : []);
+      } else {
+        setFlotaVehiculos([]);
+        showToastRef.current("No se pudo cargar la flota de la empresa activa: " + errorMessage(vehiculosResult.reason), "err");
+      }
+      if (empresaResult.status === "rejected") {
+        showToastRef.current("No se pudo cargar la configuración de la empresa activa: " + errorMessage(empresaResult.reason), "err");
+        return;
+      }
+      const settings = empresaResult.value?.[0];
+      if (!settings) {
+        showToastRef.current("No se encontró la configuración comercial de la empresa activa", "err");
+        return;
+      }
+      const numberOr = (value, fallback) =>
+        value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+          ? Number(value)
+          : fallback;
+      const tasaIva = numberOr(settings.tasa_iva, 5);
+      const tasaCambio = numberOr(settings.tasa_cambio, 7.70);
+      const metodoPago = settings.pago_def || "efectivo";
+      setIva(tasaIva);
+      setExch(tasaCambio);
+      setPago(metodoPago);
+      setTf(prev => ({ ...prev, iva: tasaIva, exch: tasaCambio, pago: metodoPago }));
     })();
+    return () => { cancel = true; };
   }, [empId]);
 
   const [tf, setTf] = useState({
@@ -104,7 +145,7 @@ export default function PageCalculadora({ showToast, empId }) {
     setClienteContacto(c.contacto || '');
     setClienteEmail(c.email || '');
     setClienteTelefono(c.telefono || '');
-    setSaludo(generarSaludo(c.tipo, c.nombre));
+    setSaludo(generarSaludo(c.tipo, c.nombre, empresaNombre));
   };
 
   const seleccionarClienteTraslado = (c) => {
@@ -116,7 +157,7 @@ export default function PageCalculadora({ showToast, empId }) {
     stf("clienteContacto", c.contacto || '');
     stf("clienteEmail", c.email || '');
     stf("clienteTelefono", c.telefono || '');
-    stf("saludo", generarSaludo(c.tipo, c.nombre));
+    stf("saludo", generarSaludo(c.tipo, c.nombre, empresaNombre));
   };
 
   // ─ Renta ─────────────────────────────────────────────────────
@@ -129,8 +170,6 @@ export default function PageCalculadora({ showToast, empId }) {
   };
   const vehSeleccionado = (() => {
     if (!selVeh) return null;
-    const c = CATALOGO.find(v => v.nombre === selVeh);
-    if (c) return c;
     const f = flotaVehiculos.find(v => `${v.marca||""} ${v.modelo||""}`.trim() === selVeh);
     if (f && parseFloat(f.tarifa_dia) > 0) return { ...f, dia: parseFloat(f.tarifa_dia), sem: parseFloat(f.tarifa_semana)||parseFloat(f.tarifa_dia), mes: parseFloat(f.tarifa_mes)||parseFloat(f.tarifa_dia) };
     return null;
@@ -145,8 +184,6 @@ export default function PageCalculadora({ showToast, empId }) {
   // ─ Renta: segundo vehículo ─
   const vehSeleccionado2 = (() => {
     if (!selVeh2) return null;
-    const c = CATALOGO.find(v => v.nombre === selVeh2);
-    if (c) return c;
     const f = flotaVehiculos.find(v => `${v.marca||""} ${v.modelo||""}`.trim() === selVeh2);
     if (f && parseFloat(f.tarifa_dia) > 0) return { ...f, dia: parseFloat(f.tarifa_dia), sem: parseFloat(f.tarifa_semana)||parseFloat(f.tarifa_dia), mes: parseFloat(f.tarifa_mes)||parseFloat(f.tarifa_dia) };
     return null;
@@ -364,11 +401,8 @@ export default function PageCalculadora({ showToast, empId }) {
               <Fld label="VEHÍCULO 1">
                 <select style={S.sel} value={selVeh} onChange={e => setSelVeh(e.target.value)}>
                   <option value="">Seleccionar...</option>
-                  <optgroup label="Catalogo">
-                    {CATALOGO.map(v => <option key={"cat_"+v.id} value={v.nombre}>{v.nombre} — Q{fmt(v.dia)}/dia</option>)}
-                  </optgroup>
                   {flotaVehiculos.length > 0 && (
-                    <optgroup label="Flota">
+                    <optgroup label="Flota de la empresa activa">
                       {flotaVehiculos.map(v => {
                         const nom = `${v.marca||""} ${v.modelo||""}`.trim();
                         if (!nom) return null;
@@ -382,11 +416,8 @@ export default function PageCalculadora({ showToast, empId }) {
               <Fld label="VEHÍCULO 2 (opcional)">
                 <select style={S.sel} value={selVeh2} onChange={e => setSelVeh2(e.target.value)}>
                   <option value="">No usar</option>
-                  <optgroup label="Catalogo">
-                    {CATALOGO.map(v => <option key={"cat2_"+v.id} value={v.nombre}>{v.nombre} — Q{fmt(v.dia)}/dia</option>)}
-                  </optgroup>
                   {flotaVehiculos.length > 0 && (
-                    <optgroup label="Flota">
+                    <optgroup label="Flota de la empresa activa">
                       {flotaVehiculos.map(v => {
                         const nom = `${v.marca||""} ${v.modelo||""}`.trim();
                         if (!nom) return null;
