@@ -4,7 +4,7 @@
 // Tabla: facturas (confirmada en Supabase)
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, TIPOS_SERVICIO } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, TIPOS_SERVICIO, siguienteNumero } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, BuscadorCliente, Paginador, Buscador, generarPDF } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 import ImportadorSAT from '../components/ImportadorSAT.jsx';
@@ -327,12 +327,22 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
   });
 
   // ─── Abrir nuevo ──────────────────────────────────────────────
-  const abrirNuevo = () => {
+  const abrirNuevo = async () => {
     if (!configEmpresaLista || !configEmpresa) {
       showToast("No se puede crear la factura sin cargar la configuración fiscal de la empresa activa", "err");
       return;
     }
-    const numero = 'FEL-' + Date.now().toString().slice(-6);
+    if (saving) return;
+    setSaving(true);
+    let numero;
+    try {
+      numero = await siguienteNumero("facturas", empId);
+    } catch (error) {
+      showToast("No se pudo asignar el número de factura: " + error.message, "err");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
     const tasaIva = Number(configEmpresa.tasa_iva);
     const tasaCambio = Number(configEmpresa.tasa_cambio);
     setF({
@@ -956,7 +966,7 @@ export default function PageFacturacion({ showToast, empId, userEmail }) {
           style={{ ...S.btn('ghost'), fontSize: 11 }}>
           Exportar
         </button>
-        <button onClick={abrirNuevo}
+        <button onClick={abrirNuevo} disabled={saving}
           style={{ ...S.btn('primary'), fontSize: 12, whiteSpace: 'nowrap' }}>
           + Nueva factura
         </button>
