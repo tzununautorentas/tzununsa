@@ -12,6 +12,33 @@ ALTER TABLE public.empresas
 ALTER TABLE public.empresas
   ADD COLUMN IF NOT EXISTS ultima_contrato text;
 
+-- Precondiciones necesarias de compatibilidad. La migración no debe operar
+-- si falta el patrón anterior de numeración o las funciones de autorización FASE 3.6.
+DO $$
+DECLARE
+  v_wrapper boolean;
+BEGIN
+  IF to_regclass('public.empresas') IS NULL THEN
+    RAISE EXCEPTION 'PRE-CONDICION: falta public.empresas';
+  END IF;
+  IF to_regprocedure('authz.empresas_autorizadas()') IS NULL THEN
+    RAISE EXCEPTION 'PRE-CONDICION: falta authz.empresas_autorizadas() de FASE 3.6';
+  END IF;
+  IF to_regprocedure('authz.es_super_admin()') IS NULL THEN
+    RAISE EXCEPTION 'PRE-CONDICION: falta authz.es_super_admin() de FASE 3.6';
+  END IF;
+  IF to_regprocedure('public.api_siguiente_numero(text,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'PRE-CONDICION: falta public.api_siguiente_numero(text,uuid) de la numeracion atomica';
+  END IF;
+
+  SELECT prosecdef INTO v_wrapper
+  FROM pg_proc
+  WHERE oid = 'public.api_siguiente_numero(text,uuid)'::regprocedure;
+  IF v_wrapper IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'PRE-CONDICION: public.api_siguiente_numero debe ser SECURITY INVOKER';
+  END IF;
+END $$;
+
 -- Retira defaults fijos existentes sin modificar valores históricos.
 DO $$
 BEGIN
@@ -36,16 +63,38 @@ END $$;
 DO $$
 BEGIN
   IF to_regclass('public.contratos') IS NOT NULL THEN
-    UPDATE public.empresas e
-    SET ultima_contrato = 'CONT-' || lpad(
-      COALESCE((
-        SELECT max((regexp_match(numero, '([0-9]+)$'))[1]::bigint)
-        FROM public.contratos c
-        WHERE c.empresa_id = e.id
-          AND c.numero ~ '([0-9]+)$'
-      ), 0)::text,
-      6, '0'
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='contratos' AND column_name='empresa_id'
+    ) THEN
+      RAISE EXCEPTION 'PRE-CONDICION: public.contratos no tiene empresa_id';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='contratos' AND column_name='numero'
+    ) THEN
+      RAISE EXCEPTION 'PRE-CONDICION: public.contratos no tiene numero';
+    END IF;
+
+    WITH historicos AS (
+      SELECT c.empresa_id,
+             max((regexp_match(c.numero, '([0-9]+)$'))[1]::bigint) AS max_n
+      FROM public.contratos c
+      WHERE c.empresa_id IS NOT NULL
+        AND c.numero ~ '([0-9]+)$'
+      GROUP BY c.empresa_id
     )
+    UPDATE public.empresas e
+    SET ultima_contrato = 'CONT-' || lpad(h.max_n::text, 6, '0')
+    FROM historicos h
+    WHERE e.id = h.empresa_id
+      AND h.max_n > COALESCE(
+        NULLIF(regexp_replace(COALESCE(e.ultima_contrato, ''), '[^0-9]', '', 'g'), '')::bigint,
+        0
+      );
+
+    UPDATE public.empresas
+    SET ultima_contrato = 'CONT-000000'
     WHERE ultima_contrato IS NULL;
   ELSE
     UPDATE public.empresas
