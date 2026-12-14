@@ -37,6 +37,15 @@ BEGIN
   IF v_wrapper IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'PRE-CONDICION: public.api_siguiente_numero debe ser SECURITY INVOKER';
   END IF;
+  IF NOT has_function_privilege('authenticated', 'public.api_siguiente_numero(text,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'PRE-CONDICION: authenticated no tiene EXECUTE sobre public.api_siguiente_numero';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'authz.siguiente_numero(text,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'PRE-CONDICION: authenticated no tiene EXECUTE sobre authz.siguiente_numero';
+  END IF;
+  IF NOT has_schema_privilege('authenticated', 'authz', 'USAGE') THEN
+    RAISE EXCEPTION 'PRE-CONDICION: authenticated no tiene USAGE sobre el esquema authz';
+  END IF;
 END $$;
 
 -- Retira defaults fijos existentes sin modificar valores históricos.
