@@ -291,16 +291,22 @@ ORDER BY n.nspname,p.proname;
 SELECT
   to_regprocedure('public.api_siguiente_numero(text,uuid)') IS NOT NULL AS wrapper_existe,
   to_regprocedure('authz.siguiente_numero(text,uuid)') IS NOT NULL AS nucleo_existe,
-  EXISTS (
-    SELECT 1 FROM pg_proc p
-    WHERE p.oid='public.api_siguiente_numero(text,uuid)'::regprocedure
-      AND p.prosecdef=false
-  ) AS wrapper_es_invoker,
-  EXISTS (
-    SELECT 1 FROM pg_proc p
-    WHERE p.oid='authz.siguiente_numero(text,uuid)'::regprocedure
-      AND p.prosecdef=true
-  ) AS nucleo_es_definer;
+  CASE
+    WHEN to_regprocedure('public.api_siguiente_numero(text,uuid)') IS NULL THEN NULL
+    ELSE (
+      SELECT p.prosecdef=false
+      FROM pg_proc p
+      WHERE p.oid=to_regprocedure('public.api_siguiente_numero(text,uuid)')
+    )
+  END AS wrapper_es_invoker,
+  CASE
+    WHEN to_regprocedure('authz.siguiente_numero(text,uuid)') IS NULL THEN NULL
+    ELSE (
+      SELECT p.prosecdef=true
+      FROM pg_proc p
+      WHERE p.oid=to_regprocedure('authz.siguiente_numero(text,uuid)')
+    )
+  END AS nucleo_es_definer;
 
 -- 5. RPC ANTERIOR Y DEFINICIONES
 -- IDENTIFICACION INFORMATIVA:
@@ -463,55 +469,68 @@ SELECT
       AND column_name='tasa_eur'
   ) AS tasa_eur_ya_existe;
 
--- Valores de los contadores que sí existen antes de la migración.
--- RESULTADO INFORMATIVO: una fila por empresa.
--- BLOQUEO: si las tres columnas anteriores faltan o tienen tipo distinto.
-SELECT id,nombre,ultima_cotizacion,ultima_reserva,ultima_factura
+-- Valores individuales de contadores:
+-- ejecutar solo las consultas siguientes si su columna fue reportada como text.
+-- Se separan para evitar que una columna ausente haga fallar toda la sesión.
+-- BLOQUEO: si una columna anterior falta o no es text.
+SELECT id,nombre
 FROM public.empresas
 ORDER BY nombre;
 
 -- 9. MAXIMOS HISTORICOS SIN CONVERSIONES BIGINT
+-- CRITERIO:
+--   el sufijo es la secuencia terminal coincidente con ([0-9]+)$.
+--   Se eliminan ceros iniciales con ltrim(...,'0') solo después de extraerlo.
+--   "00000000000000000001" se normaliza a "1" y sí cabe en BIGINT.
+--   No se eliminan letras ni caracteres internos. El sufijo conserva el texto.
 -- Cotizaciones:
 -- RESULTADO ESPERADO: todos los sufijos extraídos terminan en dígitos.
 -- ADVERTENCIA: formatos incompatibles no participan en el máximo.
 -- BLOQUEO: sufijo numérico con valor mayor que bigint al aplicarse la migración.
 WITH extraidos AS (
   SELECT empresa_id,numero,
-         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_original,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.cotizaciones
   WHERE numero IS NOT NULL
 )
 SELECT empresa_id,
-       sufijo_texto,
-       length(sufijo_texto) AS longitud_sufijo,
+       sufijo_original,
+       sufijo_normalizado,
+       length(sufijo_normalizado) AS longitud_sufijo,
        CASE
-         WHEN sufijo_texto IS NULL THEN 'INFORMATIVO-SIN-SUFijo'
-         WHEN length(sufijo_texto)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
-         WHEN length(sufijo_texto)=19
-          AND sufijo_texto::numeric>9223372036854775807::numeric
+         WHEN sufijo_original IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
+         WHEN length(sufijo_normalizado)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
+         WHEN length(sufijo_normalizado)=19
+          AND sufijo_normalizado::numeric>9223372036854775807::numeric
           THEN 'BLOQUEO-POSIBLE-OVERFLOW'
          ELSE 'SUFIJO-COMPATIBLE'
        END AS estado
 FROM extraidos
-ORDER BY empresa_id,length(sufijo_texto) DESC,sufijo_texto DESC;
+ORDER BY empresa_id,length(sufijo_normalizado) DESC,sufijo_normalizado DESC;
 
 -- Máximo compatible de cotizaciones usando numeric, sin bigint.
 WITH extraidos AS (
   SELECT empresa_id,
-         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.cotizaciones
   WHERE numero IS NOT NULL
 ),
 seguros AS (
   SELECT *
   FROM extraidos
-  WHERE sufijo_texto IS NOT NULL
-    AND length(sufijo_texto)<=19
-    AND (length(sufijo_texto)<19
-      OR sufijo_texto::numeric<=9223372036854775807::numeric)
+  WHERE length(sufijo_normalizado)<=19
+    AND (length(sufijo_normalizado)<19
+      OR sufijo_normalizado::numeric<=9223372036854775807::numeric)
 )
 SELECT empresa_id,
-       max(sufijo_texto::numeric) AS max_numerico_cotizaciones
+       max(sufijo_normalizado::numeric) AS max_numerico_cotizaciones
 FROM seguros
 GROUP BY empresa_id
 ORDER BY empresa_id;
@@ -521,39 +540,47 @@ ORDER BY empresa_id;
 -- ADVERTENCIA: números sin sufijo numérico no participan.
 WITH extraidos AS (
   SELECT empresa_id,numero,
-         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_original,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.reservas
   WHERE numero IS NOT NULL
 )
 SELECT empresa_id,
-       sufijo_texto,
-       length(sufijo_texto) AS longitud_sufijo,
+       sufijo_original,
+       sufijo_normalizado,
+       length(sufijo_normalizado) AS longitud_sufijo,
        CASE
-         WHEN sufijo_texto IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
-         WHEN length(sufijo_texto)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
-         WHEN length(sufijo_texto)=19
-          AND sufijo_texto::numeric>9223372036854775807::numeric
+         WHEN sufijo_original IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
+         WHEN length(sufijo_normalizado)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
+         WHEN length(sufijo_normalizado)=19
+          AND sufijo_normalizado::numeric>9223372036854775807::numeric
           THEN 'BLOQUEO-POSIBLE-OVERFLOW'
          ELSE 'SUFIJO-COMPATIBLE'
        END AS estado
 FROM extraidos
-ORDER BY empresa_id,length(sufijo_texto) DESC,sufijo_texto DESC;
+ORDER BY empresa_id,length(sufijo_normalizado) DESC,sufijo_normalizado DESC;
 
 -- Máximo seguro de reservas.
 WITH extraidos AS (
-  SELECT empresa_id,(regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+  SELECT empresa_id,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.reservas
   WHERE numero IS NOT NULL
 ),
 seguros AS (
   SELECT *
   FROM extraidos
-  WHERE sufijo_texto IS NOT NULL
-    AND length(sufijo_texto)<=19
-    AND (length(sufijo_texto)<19
-      OR sufijo_texto::numeric<=9223372036854775807::numeric)
+  WHERE length(sufijo_normalizado)<=19
+    AND (length(sufijo_normalizado)<19
+      OR sufijo_normalizado::numeric<=9223372036854775807::numeric)
 )
-SELECT empresa_id,max(sufijo_texto::numeric) AS max_numerico_reservas
+SELECT empresa_id,max(sufijo_normalizado::numeric) AS max_numerico_reservas
 FROM seguros
 GROUP BY empresa_id
 ORDER BY empresa_id;
@@ -563,39 +590,47 @@ ORDER BY empresa_id;
 -- ADVERTENCIA: no se refiere a numero_factura si no existe; se inspecciona numero.
 WITH extraidos AS (
   SELECT empresa_id,numero,
-         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_original,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.facturas
   WHERE numero IS NOT NULL
 )
 SELECT empresa_id,
-       sufijo_texto,
-       length(sufijo_texto) AS longitud_sufijo,
+       sufijo_original,
+       sufijo_normalizado,
+       length(sufijo_normalizado) AS longitud_sufijo,
        CASE
-         WHEN sufijo_texto IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
-         WHEN length(sufijo_texto)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
-         WHEN length(sufijo_texto)=19
-          AND sufijo_texto::numeric>9223372036854775807::numeric
+         WHEN sufijo_original IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
+         WHEN length(sufijo_normalizado)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
+         WHEN length(sufijo_normalizado)=19
+          AND sufijo_normalizado::numeric>9223372036854775807::numeric
           THEN 'BLOQUEO-POSIBLE-OVERFLOW'
          ELSE 'SUFIJO-COMPATIBLE'
        END AS estado
 FROM extraidos
-ORDER BY empresa_id,length(sufijo_texto) DESC,sufijo_texto DESC;
+ORDER BY empresa_id,length(sufijo_normalizado) DESC,sufijo_normalizado DESC;
 
 -- Máximo seguro de facturas.
 WITH extraidos AS (
-  SELECT empresa_id,(regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+  SELECT empresa_id,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.facturas
   WHERE numero IS NOT NULL
 ),
 seguros AS (
   SELECT *
   FROM extraidos
-  WHERE sufijo_texto IS NOT NULL
-    AND length(sufijo_texto)<=19
-    AND (length(sufijo_texto)<19
-      OR sufijo_texto::numeric<=9223372036854775807::numeric)
+  WHERE length(sufijo_normalizado)<=19
+    AND (length(sufijo_normalizado)<19
+      OR sufijo_normalizado::numeric<=9223372036854775807::numeric)
 )
-SELECT empresa_id,max(sufijo_texto::numeric) AS max_numerico_facturas
+SELECT empresa_id,max(sufijo_normalizado::numeric) AS max_numerico_facturas
 FROM seguros
 GROUP BY empresa_id
 ORDER BY empresa_id;
@@ -607,18 +642,23 @@ ORDER BY empresa_id;
 --   la migración solo usa registros cuyo número termina en dígitos.
 WITH extraidos AS (
   SELECT empresa_id,numero,
-         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+         (regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_original,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.contratos
   WHERE numero IS NOT NULL
 )
 SELECT empresa_id,
        numero,
-       sufijo_texto,
+       sufijo_original,
+       sufijo_normalizado,
        CASE
-         WHEN sufijo_texto IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
-         WHEN length(sufijo_texto)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
-         WHEN length(sufijo_texto)=19
-          AND sufijo_texto::numeric>9223372036854775807::numeric
+         WHEN sufijo_original IS NULL THEN 'ADVERTENCIA-SIN-SUFijo'
+         WHEN length(sufijo_normalizado)>19 THEN 'BLOQUEO-POSIBLE-OVERFLOW'
+         WHEN length(sufijo_normalizado)=19
+          AND sufijo_normalizado::numeric>9223372036854775807::numeric
           THEN 'BLOQUEO-POSIBLE-OVERFLOW'
          ELSE 'SUFIJO-COMPATIBLE'
        END AS estado
@@ -627,19 +667,22 @@ ORDER BY empresa_id,numero;
 
 -- Máximo seguro contractual usando numeric.
 WITH extraidos AS (
-  SELECT empresa_id,(regexp_match(numero,'([0-9]+)$'))[1] AS sufijo_texto
+  SELECT empresa_id,
+         coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         ) AS sufijo_normalizado
   FROM public.contratos
   WHERE numero IS NOT NULL
 ),
 seguros AS (
   SELECT *
   FROM extraidos
-  WHERE sufijo_texto IS NOT NULL
-    AND length(sufijo_texto)<=19
-    AND (length(sufijo_texto)<19
-      OR sufijo_texto::numeric<=9223372036854775807::numeric)
+  WHERE length(sufijo_normalizado)<=19
+    AND (length(sufijo_normalizado)<19
+      OR sufijo_normalizado::numeric<=9223372036854775807::numeric)
 )
-SELECT empresa_id,max(sufijo_texto::numeric) AS max_numerico_contratos
+SELECT empresa_id,max(sufijo_normalizado::numeric) AS max_numerico_contratos
 FROM seguros
 GROUP BY empresa_id
 ORDER BY empresa_id;
@@ -655,37 +698,66 @@ WHERE numero IS NOT NULL
 ORDER BY empresa_id,numero;
 
 -- Cobertura de contadores contra máximos históricos seguros.
--- BLOQUEO si una columna es inferior al máximo; como la migración aún no
--- aplica, no consulta ultima_contrato ni tasa_eur.
+-- Esta comparación solo debe ejecutarse después de comprobar en la sección 8
+-- que las tres columnas existen y son text. Evita referencias premigración
+-- a ultima_contrato/tasa_eur.
+-- BLOQUEO si el contador es menor que el máximo histórico terminal.
 WITH cot AS (
-  SELECT empresa_id,max((regexp_match(numero,'([0-9]+)$'))[1]::numeric) AS max_n
+  SELECT empresa_id,
+         max(coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         )::numeric) AS max_n
   FROM public.cotizaciones
   WHERE numero ~ '([0-9]+)$'
   GROUP BY empresa_id
 ),
 res AS (
-  SELECT empresa_id,max((regexp_match(numero,'([0-9]+)$'))[1]::numeric) AS max_n
+  SELECT empresa_id,
+         max(coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         )::numeric) AS max_n
   FROM public.reservas
   WHERE numero ~ '([0-9]+)$'
   GROUP BY empresa_id
 ),
 fac AS (
-  SELECT empresa_id,max((regexp_match(numero,'([0-9]+)$'))[1]::numeric) AS max_n
+  SELECT empresa_id,
+         max(coalesce(
+           nullif(ltrim((regexp_match(numero,'([0-9]+)$'))[1],'0'),''),
+           '0'
+         )::numeric) AS max_n
   FROM public.facturas
   WHERE numero ~ '([0-9]+)$'
   GROUP BY empresa_id
 )
 SELECT e.nombre,
        coalesce(
-         nullif(regexp_replace(coalesce(e.ultima_cotizacion,''),'[^0-9]','','g'),'')::numeric,
+         coalesce(
+           nullif(ltrim((regexp_match(
+             to_jsonb(e)->>'ultima_cotizacion','([0-9]+)$'
+           ))[1],'0'),''),
+           '0'
+         )::numeric,
          0
        ) >= coalesce(cot.max_n,0) AS cotizaciones_cubiertas,
        coalesce(
-         nullif(regexp_replace(coalesce(e.ultima_reserva,''),'[^0-9]','','g'),'')::numeric,
+         coalesce(
+           nullif(ltrim((regexp_match(
+             to_jsonb(e)->>'ultima_reserva','([0-9]+)$'
+           ))[1],'0'),''),
+           '0'
+         )::numeric,
          0
        ) >= coalesce(res.max_n,0) AS reservas_cubiertas,
        coalesce(
-         nullif(regexp_replace(coalesce(e.ultima_factura,''),'[^0-9]','','g'),'')::numeric,
+         coalesce(
+           nullif(ltrim((regexp_match(
+             to_jsonb(e)->>'ultima_factura','([0-9]+)$'
+           ))[1],'0'),''),
+           '0'
+         )::numeric,
          0
        ) >= coalesce(fac.max_n,0) AS facturas_cubiertas
 FROM public.empresas e
@@ -695,6 +767,35 @@ LEFT JOIN fac ON fac.empresa_id=e.id
 ORDER BY e.nombre;
 
 -- 10. DUPLICADOS POR EMPRESA Y MODULO
+-- Clasificación separada para NULL, cadena vacía y espacios.
+-- RESULTADO ESPERADO: cero filas en NULO/VACIO/ESPACIOS para contratos.
+-- ADVERTENCIA:
+--   cotizaciones/reservas/facturas pueden permitir valores vacíos,
+--   pero contratos afectan directamente el índice único parcial.
+SELECT 'cotizaciones' AS modulo,
+       count(*) FILTER (WHERE numero IS NULL) AS nulos,
+       count(*) FILTER (WHERE numero='' ) AS vacios,
+       count(*) FILTER (WHERE numero IS NOT NULL AND btrim(numero)='' AND numero<>'') AS solo_espacios
+FROM public.cotizaciones;
+
+SELECT 'reservas' AS modulo,
+       count(*) FILTER (WHERE numero IS NULL) AS nulos,
+       count(*) FILTER (WHERE numero='' ) AS vacios,
+       count(*) FILTER (WHERE numero IS NOT NULL AND btrim(numero)='' AND numero<>'') AS solo_espacios
+FROM public.reservas;
+
+SELECT 'facturas' AS modulo,
+       count(*) FILTER (WHERE numero IS NULL) AS nulos,
+       count(*) FILTER (WHERE numero='' ) AS vacios,
+       count(*) FILTER (WHERE numero IS NOT NULL AND btrim(numero)='' AND numero<>'') AS solo_espacios
+FROM public.facturas;
+
+SELECT 'contratos' AS modulo,
+       count(*) FILTER (WHERE numero IS NULL) AS nulos,
+       count(*) FILTER (WHERE numero='' ) AS vacios,
+       count(*) FILTER (WHERE numero IS NOT NULL AND btrim(numero)='' AND numero<>'') AS solo_espacios
+FROM public.contratos;
+
 -- Cotizaciones.
 -- RESULTADO ESPERADO: cero filas.
 -- BLOQUEO solo si el índice correspondiente requiere limpieza.
@@ -733,6 +834,18 @@ GROUP BY empresa_id,numero
 HAVING count(*)>1
 ORDER BY repeticiones DESC,empresa_id,numero;
 
+-- Contratos: duplicados después de normalizar espacios externos.
+-- RESULTADO ESPERADO: cero filas.
+-- ADVERTENCIA/BLOQUEO:
+--   el índice único parcial usa el texto exacto; esta consulta identifica
+--   además valores que podrían parecer duplicados al usuario.
+SELECT empresa_id,btrim(numero) AS numero_normalizado,count(*) AS repeticiones
+FROM public.contratos
+WHERE numero IS NOT NULL AND btrim(numero)<>''
+GROUP BY empresa_id,btrim(numero)
+HAVING count(*)>1
+ORDER BY repeticiones DESC,empresa_id,numero_normalizado;
+
 -- 11. RLS Y POLITICAS
 -- Estado completo de RLS.
 -- BLOQUEO: relrowsecurity=false o relforcerowsecurity=true en tablas críticas.
@@ -752,9 +865,16 @@ WHERE n.nspname='public'
 GROUP BY c.relname,c.relrowsecurity,c.relforcerowsecurity
 ORDER BY c.relname;
 
--- Incompatibilidad estructural de policy:
--- ADVERTENCIA INFORMATIVA: una policy adicional se revisa por definición.
--- BLOQUEO: policy crítica sin USING/WITH CHECK requerido por el comando.
+-- Contraste estructural de policies FASE 3.6:
+-- RESTRICTIVE no se declara incompatible por sí solo.
+-- Debe contrastarse:
+--   nombre exacto, tabla, comando, roles, permissive, qual y with_check.
+-- BLOQUEO:
+--   falta una policy esperada, cmd/roles difieren, SELECT/UPDATE/DELETE no
+--   tiene qual, INSERT/UPDATE no tiene with_check, o una policy adicional
+--   permite acceso fuera de su tenant sin aprobación.
+-- RESULTADO INFORMATIVO: policy RESTRICTIVE existente debe describirse y
+-- combinarse con las PERMISSIVE reales; no basta el nombre/cmd.
 SELECT tablename,policyname,permissive,roles,cmd,qual,with_check
 FROM pg_policies
 WHERE schemaname='public'
@@ -764,9 +884,23 @@ WHERE schemaname='public'
   AND (
     (cmd IN ('SELECT','UPDATE','DELETE') AND qual IS NULL)
     OR (cmd IN ('INSERT','UPDATE') AND with_check IS NULL)
-    OR permissive <> 'PERMISSIVE'
   )
 ORDER BY tablename,policyname;
+
+-- Inventario completo de nombre/comando/roles/permissive/expressions.
+-- Contrastar contra migracion_fase_3_6.sql:
+--   empresas: SELECT id autorizado o superadmin; escritura solo superadmin.
+--   usuarios_sistema: SELECT propio o superadmin; escritura solo superadmin.
+--   usuario_empresas: SELECT propio o superadmin; escritura solo superadmin.
+--   roles: SELECT authenticated; escritura solo superadmin.
+--   contratos: scope por empresa mediante authz, según inventario FASE 3.6.
+SELECT tablename,policyname,permissive,roles,cmd,qual,with_check
+FROM pg_policies
+WHERE schemaname='public'
+  AND tablename IN (
+    'empresas','usuarios_sistema','usuario_empresas','roles','contratos'
+  )
+ORDER BY tablename,policyname,cmd;
 
 -- 12. INDICES EXISTENTES Y DEFINICIONES REALES
 -- Índices actuales de contratos.
