@@ -1,7 +1,9 @@
 import React, { useState, useEffect, Component } from "react";
-import { T, S, getEmpresasAutorizadas, getEsSuperAdminUI } from "./config.js";
+import { T, S, getEmpresasAutorizadas, getEsSuperAdminUI, getPermisosEnEmpresa } from "./config.js";
 import { getSession, onAuth, signIn, logout, getUserEmail, resetPasswordForEmail, updatePassword, hasRecoverySession, procesarEnlaceRecuperacion } from "./services/session.js";
 import { esEmailValido, mensajeSolicitudNeutral, RECOVERY_PATH } from "./services/recuperacion.js";
+import { setEmpresaActivaId } from "./services/empresaScope.js";
+import { puedeAccederModulo } from "./services/permisos.js";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import { ThemeProvider, useTheme } from "./config/theme.jsx";
 import { NotificacionesBell } from "./components/Notificaciones.jsx";
@@ -142,6 +144,21 @@ const MENU_SECTIONS = [
   { label: "SISTEMA",      ids: ["configuracion"] },
 ];
 
+function getNavegacionPermitida(permisos) {
+  const visible = [];
+  let separadorPendiente = null;
+  for (const item of DESKTOP_NAV) {
+    if (item.sep) {
+      separadorPendiente = item;
+    } else if (puedeAccederModulo(permisos, item.id)) {
+      if (separadorPendiente && visible.length > 0) visible.push(separadorPendiente);
+      visible.push(item);
+      separadorPendiente = null;
+    }
+  }
+  return visible;
+}
+
 // ─── Theme Toggle Icon ─────────────────────────────────────────────
 function ThemeToggle() {
   const { isDark, toggleTheme } = useTheme();
@@ -226,8 +243,23 @@ function ModIcon({ mod, size = 52 }) {
 }
 
 // ─── Render de pagina ─────────────────────────────────────────────
-function RenderPage({ pag, empId, showToast, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa }) {
-  const p = { showToast, empId, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa };
+function SinEmpresaActiva() {
+  return (
+    <div style={{ ...S.card, margin: 16, textAlign: "center" }}>
+      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Selecciona una empresa</div>
+      <div style={{ color: T.sub, fontSize: 12 }}>No hay una empresa activa autorizada para consultar sus datos.</div>
+    </div>
+  );
+}
+
+function RenderPage({ pag, empId, empresaActiva, showToast, userEmail, esSuperAdmin, permisosEmpresa, errorPermisos, notifyEmpresasCambiaron, onChangeEmpresa }) {
+  if (!empId && pag !== "configuracion") return <SinEmpresaActiva />;
+  if (errorPermisos) return <div style={{ ...S.card, color: T.red }}>No se pudieron verificar los permisos: {errorPermisos}</div>;
+  if (!permisosEmpresa) return <div style={{ ...S.card, color: T.sub }}>Verificando permisos de la empresa activa…</div>;
+  if (!puedeAccederModulo(permisosEmpresa, pag)) {
+    return <div style={{ ...S.card, color: T.red }}>No tienes permiso para acceder a este módulo en la empresa activa.</div>;
+  }
+  const p = { showToast, empId, empresaNombre: empresaActiva?.nombre || "", userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa };
   const pages = {
     dashboard:     <PageDashboard     {...p} />,
     calculadora:   <PageCalculadora   {...p} />,
@@ -269,7 +301,7 @@ function Toast({ toast }) {
 }
 
 // ─── Drawer lateral izquierdo (mobile) ────────────────────────────
-function LeftDrawer({ open, pag, onSelect, onClose, userName, onLogout }) {
+function LeftDrawer({ open, pag, onSelect, onClose, userName, onLogout, permisosEmpresa }) {
   return (
     <>
       {open && <div style={{
@@ -296,15 +328,17 @@ function LeftDrawer({ open, pag, onSelect, onClose, userName, onLogout }) {
           </div>
         </div>
         <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
-          {MENU_SECTIONS.map(sec => (
-            <div key={sec.label}>
+          {MENU_SECTIONS.map(sec => {
+            const idsPermitidos = sec.ids.filter(id => puedeAccederModulo(permisosEmpresa, id));
+            if (idsPermitidos.length === 0) return null;
+            return <div key={sec.label}>
               <div style={{
                 fontSize: 9, fontWeight: 700, color: T.mut,
                 letterSpacing: 1.2, padding: "14px 16px 6px",
               }}>
                 {sec.label}
               </div>
-              {sec.ids.map(id => {
+              {idsPermitidos.map(id => {
                 const m = MODS.find(x => x.id === id);
                 if (!m) return null;
                 const active = pag === id;
@@ -326,8 +360,8 @@ function LeftDrawer({ open, pag, onSelect, onClose, userName, onLogout }) {
                   </div>
                 );
               })}
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
         <div style={{
           padding: "12px 16px", borderTop: `1px solid ${T.bord}`,
@@ -348,7 +382,7 @@ function LeftDrawer({ open, pag, onSelect, onClose, userName, onLogout }) {
 }
 
 // ─── Layout Movil ─────────────────────────────────────────────────
-function LayoutMovil({ pag, setPag, empId, showToast, toast, handleLogout, userEmail, empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, notifyEmpresasCambiaron }) {
+function LayoutMovil({ pag, setPag, empId, showToast, toast, handleLogout, userEmail, empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, permisosEmpresa, errorPermisos, notifyEmpresasCambiaron }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [onHome,     setOnHome]     = useState(true);
   const userName  = userEmail.split("@")[0];
@@ -396,15 +430,17 @@ function LayoutMovil({ pag, setPag, empId, showToast, toast, handleLogout, userE
 
       {/* Contenido */}
       <div style={{ flex: 1, overflowY: "auto", padding: "14px" }}>
-        {onHome
-          ? <PageDashboard empId={empId} />
-          : <ErrBoundary><RenderPage pag={pag} empId={empId} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} /></ErrBoundary>
+        {onHome && puedeAccederModulo(permisosEmpresa, "dashboard")
+        ? empId
+            ? <PageDashboard key={empId} empId={empId} empresaNombre={empresaActiva?.nombre || ""} />
+            : <SinEmpresaActiva />
+        : <ErrBoundary><RenderPage key={empId || "sin-empresa"} pag={pag} empId={empId} empresaActiva={empresaActiva} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} permisosEmpresa={permisosEmpresa} errorPermisos={errorPermisos} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} /></ErrBoundary>
         }
       </div>
 
       <LeftDrawer open={drawerOpen} pag={pag} onSelect={navegar}
         onClose={() => setDrawerOpen(false)} userName={userName}
-        onLogout={handleLogout} />
+        onLogout={handleLogout} permisosEmpresa={permisosEmpresa} />
       <Toast toast={toast} />
     </div>
   );
@@ -541,7 +577,7 @@ function LoginScreen({ onLogin }) {
 }
 
 // ─── Layout Desktop ───────────────────────────────────────────────
-function LayoutDesktop({ pag, setPag, empId, showToast, toast, handleLogout, userEmail, empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, notifyEmpresasCambiaron }) {
+function LayoutDesktop({ pag, setPag, empId, showToast, toast, handleLogout, userEmail, empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, permisosEmpresa, errorPermisos, notifyEmpresasCambiaron }) {
   const [collapsed, setCollapsed] = useState(false);
   const userName = userEmail.split("@")[0];
 
@@ -582,7 +618,7 @@ function LayoutDesktop({ pag, setPag, empId, showToast, toast, handleLogout, use
 
         {/* Nav */}
         <div style={{ flex: 1, overflowY: "auto", padding: "6px 0" }}>
-          {DESKTOP_NAV.map((item, i) => {
+          {getNavegacionPermitida(permisosEmpresa).map((item, i) => {
             if (item.sep) {
               return collapsed ? null : (
                 <div key={i} style={{
@@ -687,7 +723,7 @@ function LayoutDesktop({ pag, setPag, empId, showToast, toast, handleLogout, use
         {/* Pagina activa */}
         <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
           <ErrBoundary>
-            <RenderPage pag={pag} empId={empId} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} />
+            <RenderPage key={empId || "sin-empresa"} pag={pag} empId={empId} empresaActiva={empresaActiva} showToast={showToast} userEmail={userEmail} esSuperAdmin={esSuperAdmin} permisosEmpresa={permisosEmpresa} errorPermisos={errorPermisos} notifyEmpresasCambiaron={notifyEmpresasCambiaron} onChangeEmpresa={onChangeEmpresa} />
           </ErrBoundary>
         </div>
       </div>
@@ -709,6 +745,8 @@ function AppContent() {
   const [empresaActiva, setEmpresaActiva] = useState(null);   // { id, nombre } de la empresa activa
   const [empresasAutorizadas, setEmpresasAutorizadas] = useState([]); // empresa activa + opciones del selector
   const [esSuperAdmin, setEsSuperAdmin] = useState(false);
+  const [permisosEmpresa, setPermisosEmpresa] = useState(null);
+  const [errorPermisos, setErrorPermisos] = useState("");
   const [empresasVersion, setEmpresasVersion] = useState(0);
   const [toast,    setToast]    = useState(null);
   const [recovery, setRecovery] = useState(false); // true si estamos en /reset-password
@@ -767,6 +805,7 @@ function AppContent() {
       let persistida = null;
       try { persistida = localStorage.getItem(EMPRESA_CLAVE); } catch {}
       const activa = lista.find(e => String(e.id) === String(persistida)) || lista[0] || null;
+      setEmpresaActivaId(activa?.id);
       setEmpresaActiva(activa);
       setEmpId(activa ? activa.id : null);
       if (activa) { try { localStorage.setItem(EMPRESA_CLAVE, activa.id); } catch {} }
@@ -780,6 +819,29 @@ function AppContent() {
     getEsSuperAdminUI().then(v => { if (!cancel) setEsSuperAdmin(!!v); }).catch(() => {});
     return () => { cancel = true; };
   }, [authed, empresasVersion]);
+
+  useEffect(() => {
+    let cancel = false;
+    setPermisosEmpresa(null);
+    setErrorPermisos("");
+    if (!authed || !empId) return () => { cancel = true; };
+    getPermisosEnEmpresa(empId)
+      .then(permisos => { if (!cancel) setPermisosEmpresa(permisos); })
+      .catch(error => {
+        if (!cancel) {
+          setPermisosEmpresa({});
+          setErrorPermisos(error.message || "Error desconocido");
+        }
+      });
+    return () => { cancel = true; };
+  }, [authed, empId, empresasVersion]);
+
+  useEffect(() => {
+    if (!permisosEmpresa) return;
+    if (puedeAccederModulo(permisosEmpresa, pag)) return;
+    const primeraPermitida = MODS.find(mod => puedeAccederModulo(permisosEmpresa, mod.id));
+    if (primeraPermitida) setPag(primeraPermitida.id);
+  }, [permisosEmpresa, pag]);
 
   useEffect(() => {
     let unsub;
@@ -806,7 +868,10 @@ function AppContent() {
         // Si Supabase emite PASSWORD_RECOVERY, mostramos la pantalla dedicada.
         if (event === "PASSWORD_RECOVERY") { setRecovery(true); }
         setUserEmail(session?.user?.email || "");
-        if (event === "SIGNED_OUT") setAuthed(false);
+        if (event === "SIGNED_OUT") {
+          setEmpresaActivaId(null);
+          setAuthed(false);
+        }
         else if (session) setAuthed(true);
       });
       unsub = sub?.data?.subscription?.unsubscribe || sub?.data?.unsubscribe || sub?.unsubscribe;
@@ -831,6 +896,7 @@ function AppContent() {
 
   const handleLogout = async () => {
     try { localStorage.removeItem(EMPRESA_CLAVE); } catch {}
+    setEmpresaActivaId(null);
     setEmpresaActiva(null);
     setEmpId(null);
     setEmpresasAutorizadas([]);
@@ -842,6 +908,7 @@ function AppContent() {
     const id = sel && typeof sel === "object" ? sel.id : sel;
     const nex = (sel && typeof sel === "object" ? sel : empresasAutorizadas.find(e => String(e.id) === String(sel)));
     if (!nex || !id) return;
+    setEmpresaActivaId(id);
     setEmpresaActiva(nex);
     setEmpId(id);
     try { localStorage.setItem(EMPRESA_CLAVE, id); } catch {}
@@ -873,7 +940,7 @@ function AppContent() {
 
   const props = {
     pag, setPag, empId, showToast, toast, handleLogout, userEmail,
-    empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, notifyEmpresasCambiaron,
+    empresasAutorizadas, empresaActiva, onChangeEmpresa, esSuperAdmin, permisosEmpresa, errorPermisos, notifyEmpresasCambiaron,
   };
 
   return isMobile

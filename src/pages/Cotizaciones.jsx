@@ -1,6 +1,6 @@
 // src/pages/Cotizaciones.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, CATALOGO, siguienteNumero, ordenarNumeracion } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, siguienteNumero, ordenarNumeracion } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, Paginador, Buscador } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 import ItinerarioServicio from '../components/ItinerarioServicio.jsx';
@@ -58,27 +58,30 @@ const nl2p = (txt = "") => {
 
 // ─── PDF Premium — Propuesta Comercial Corporativa ──────────────────────────────
 async function generarPDFPremium(d, empId, mode = "download") {
+  if (!empId) throw new Error("Selecciona una empresa antes de generar el PDF.");
   const empData = await dbGet("empresas", `&select=*&id=eq.${empId}`).then(dd => dd?.[0] || {});
+  if (!empData.id) throw new Error("No se pudo cargar la identidad de la empresa activa.");
   const e = {
-    nombre:    empData.nombre             || "Tz'unun AutoRentas",
-    eslogan:   empData.eslogan            || "Servicios de Movilidad",
-    direccion: empData.direccion          || "2da. Av. 0-68 Apto. A, Col. Bran, Zona 3, Guatemala",
-    telefono:  empData.telefono           || "502-31221538",
-    email:     empData.email              || "tzununautorentas@gmail.com",
-    email_contacto: empData.email_contacto || empData.email || "propuestas@tzunun.com",
-    web:       empData.web                || "@TzununAutorentas",
+    nombre:    empData.nombre             || "",
+    nit:       empData.nit                || "",
+    eslogan:   empData.eslogan            || "",
+    direccion: empData.direccion          || "",
+    telefono:  empData.telefono           || "",
+    email:     empData.email              || "",
+    email_contacto: empData.email_contacto || empData.email || "",
+    web:       empData.web                || "",
     logo_url:  empData.logo_url           || "",
-    banco1:    empData.banco1             || "Banco Industrial — Cta. Monetaria No. 853-000016-8",
-    banco2:    empData.banco2             || "Banco de Desarrollo Rural — BANRURAL — Cta. No. 3309159475",
+    banco1:    empData.banco1             || "",
+    banco2:    empData.banco2             || "",
     banco_usd: empData.banco_usd          || "",
-    firmante:  empData.firmante           || "Oscar Gálvez",
-    cargo_firmante: empData.cargo_firmante || "Coordinador de Servicios",
-    tel_firmante: empData.tel_firmante    || "+502 3122 1538",
+    firmante:  empData.firmante           || "",
+    cargo_firmante: empData.cargo_firmante || "",
+    tel_firmante: empData.tel_firmante    || "",
     firma_digital: empData.firma_digital  || "",
-    titulo_footer: empData.titulo_footer  || "Conduciendo confianza, llegando más lejos.",
-    cierre_corporativo: empData.cierre_corporativo || "",
-    tarifa_limpieza: parseFloat(empData.tarifa_limpieza) || 75,
-    termino_pago_def: empData.termino_pago_def || "50% anticipo",
+    titulo_footer: empData.titulo_footer || "",
+    cierre_corporativo: (empData.cierre_corporativo || "").replace(/Tz'unun AutoRentas/gi, empData.nombre || ""),
+    tarifa_limpieza: Number.isFinite(Number(empData.tarifa_limpieza)) ? Number(empData.tarifa_limpieza) : 0,
+    termino_pago_def: empData.termino_pago_def || "",
   };
   // Cargar html2canvas y jsPDF por separado
   if (typeof window.html2canvas === "undefined") {
@@ -98,14 +101,14 @@ async function generarPDFPremium(d, empId, mode = "download") {
     }
   }
 
-  // Buscar desde vehiculos (fuente maestra) con fallback a CATALOGO
+  // Buscar vehículos únicamente en la flota de la empresa activa.
   let fotoVehiculo = "";
   let vehSpecs = { cap: "", aire: "", trans: "", combustible: "", equipaje: "", traccion: "" };
   let vehTipo = "";
   let vehNombreMatch = "";
   if (d.vehiculo) {
     try {
-      const vehiculos = await dbGet("vehiculos", "&select=foto_url,marca,modelo,tipo,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion");
+      const vehiculos = await dbGet("vehiculos", `&empresa_id=eq.${empId}&select=foto_url,marca,modelo,tipo,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion`);
       const norm = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\s]/g, "").replace(/\s+/g, " ").trim();
       const dn = norm(d.vehiculo);
       const match = vehiculos
@@ -137,18 +140,6 @@ async function generarPDFPremium(d, empId, mode = "download") {
         };
       }
     } catch {}
-    if (!vehTipo) {
-      const catVeh = CATALOGO.find(v => v.nombre === d.vehiculo);
-      if (catVeh) {
-        vehTipo = catVeh.tipo || "";
-        vehSpecs = {
-          cap: catVeh.cap || "",
-          aire: catVeh.aire ? "Sí" : "No",
-          trans: catVeh.trans || "",
-          combustible: "", equipaje: "", traccion: ""
-        };
-      }
-    }
   }
 
   const mostrarIVA = d.iva_pct > 0 && d.iva_amt > 0;
@@ -165,7 +156,7 @@ async function generarPDFPremium(d, empId, mode = "download") {
     if (Array.isArray(rawIds)) idsPago = rawIds.map(String);
     else if (rawIds) { const p = JSON.parse(rawIds); if (Array.isArray(p)) idsPago = p.map(String); }
     if (idsPago.length > 0) {
-      const lista = await dbGet("cuentas_bancarias", "&select=id,banco,numero_cuenta,tipo_cuenta,moneda,notas,titular");
+      const lista = await dbGet("cuentas_bancarias", `&empresa_id=eq.${empId}&select=id,banco,numero_cuenta,tipo_cuenta,moneda,notas,titular`);
       const arr = Array.isArray(lista) ? lista : [];
       let resultado = arr.filter(c => idsPago.includes(String(c.id)));
       if (isUSD) resultado = resultado.filter(c => (c.moneda || "").toUpperCase() === "USD");
@@ -309,11 +300,11 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:14px;colo
   <div class="h-left">
     ${e.logo_url
       ? `<img src="${e.logo_url}" class="h-logo" alt="Logo"/>`
-      : `<div class="h-logo-fallback">T</div>`}
+      : `<div class="h-logo-fallback">${e.nombre.slice(0, 1)}</div>`}
     <div class="h-info">
       <h1>${e.nombre}</h1>
-      <div class="slogan">${e.eslogan || "Transporte Ejecutivo"}</div>
-      <div class="detail">${e.direccion}<br/>${e.telefono} | ${e.email} | ${e.web}</div>
+      ${e.eslogan ? `<div class="slogan">${e.eslogan}</div>` : ""}
+      <div class="detail">${e.nit ? `NIT: ${e.nit}<br/>` : ""}${e.direccion}<br/>${[e.telefono, e.email, e.web].filter(Boolean).join(" | ")}</div>
     </div>
   </div>
   <div class="h-right">
@@ -485,10 +476,11 @@ ${d.itinerario && (() => {
   <div class="st">T&Eacute;RMINOS Y CONDICIONES</div>
   <ul class="terms-list">
     <li>La presente cotizaci&oacute;n tiene una vigencia de 15 d&iacute;as calendario a partir de su fecha de emisi&oacute;n.</li>
-    <li>La reserva del servicio se confirma mediante el pago del anticipo acordado entre las partes.</li>
+    ${e.termino_pago_def ? `<li>Condiciones de pago: ${e.termino_pago_def}.</li>` : `<li>Las condiciones de pago se acordarán entre las partes antes de confirmar el servicio.</li>`}
     <li>Cualquier servicio o requerimiento adicional no contemplado ser&aacute; cotizado por separado.</li>
     <li>Se emitir&aacute; la Factura Electr&oacute;nica en L&iacute;nea (FEL) por los servicios contratados.</li>
-    <li>Todos nuestros veh&iacute;culos son entregados limpios e higienizados. Si al finalizar el servicio se requiere limpieza extraordinaria, se aplicar&aacute; el cargo correspondiente seg&uacute;n la tarifa vigente (${curSym} ${curFmt(e.tarifa_limpieza)}).</li>
+    ${d.vehiculo ? `<li>Los veh&iacute;culos se entregar&aacute;n en condiciones adecuadas para el servicio.</li>` : ""}
+    ${d.vehiculo && e.tarifa_limpieza > 0 ? `<li>La limpieza extraordinaria se cobrar&aacute; seg&uacute;n la tarifa vigente (${curSym} ${curFmt(e.tarifa_limpieza)}).</li>` : ""}
   </ul>
 </div>
 
@@ -621,7 +613,7 @@ function makePDFData(r) {
     comision_bancaria: parseFloat(r.comision_bancaria) || 0,
     comision_bancaria_usd: parseFloat(r.comision_bancaria_usd) || 0,
     moneda_comision: r.moneda_comision || "USD",
-    exch_eur: parseFloat(r.exch_eur) || 8.50,
+    exch_eur: parseFloat(r.exch_eur) || null,
     moneda_cotizacion: r.moneda_cotizacion || "GTQ",
     exch: parseFloat(r.tasa_cambio) || 7.70,
     cuentas_pago: r.cuentas_pago || [],
@@ -647,12 +639,12 @@ const EMPTY_F = {
   fecha_emision: today(), fecha_vence: "", estado: "borrador", notas: "", condiciones: "",
   fecha_inicio: "", fecha_fin: "", origen: "", destino: "", ruta: "",
   observaciones_ruta: "", version: 1, carta_poder: false, carta_poder_costo: 0,
-  comision_bancaria: 0, comision_bancaria_usd: 0, moneda_comision: "USD", exch_eur: 8.50,
+  comision_bancaria: 0, comision_bancaria_usd: 0, moneda_comision: "USD", exch_eur: null,
   moneda_cotizacion: "GTQ", cuentas_pago: [],
 };
 
 // ─── Formulario de cotización ─────────────────────────────────────────────────
-function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast }) {
+function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCancel, showToast }) {
   const isClone = initial?.__clon;
   const [f, setF] = useState(() => {
     if (!initial) return { ...EMPTY_F };
@@ -687,7 +679,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
       comision_bancaria: parseFloat(initial.comision_bancaria) || 0,
       comision_bancaria_usd: parseFloat(initial.comision_bancaria_usd) || 0,
       moneda_comision: initial.moneda_comision || "USD",
-      exch_eur: parseFloat(initial.exch_eur) || 8.50,
+      exch_eur: parseFloat(initial.exch_eur) || null,
       moneda_cotizacion: initial.moneda_cotizacion || "GTQ",
       cuentas_pago: (() => {
         try {
@@ -707,6 +699,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
     };
   });
   const [saving, setSaving] = useState(false);
+  const [configEmpresaCargada, setConfigEmpresaCargada] = useState(!!initial);
   const [flotaVehiculos, setFlotaVehiculos] = useState([]);
   const [cuentasBancarias, setCuentasBancarias] = useState([]);
   const [alertaVeh, setAlertaVeh] = useState(null);
@@ -721,17 +714,83 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
   };
 
   useEffect(() => {
+    let cancel = false;
+    if (!empId) {
+      setFlotaVehiculos([]);
+      setCuentasBancarias([]);
+      return () => { cancel = true; };
+    }
     (async () => {
       try {
-        const res = await dbGet("vehiculos", "&select=marca,modelo,tipo,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion,tarifa_dia,tarifa_semana,tarifa_mes,foto_url&estado=eq.disponible&limit=100");
-        if (res) setFlotaVehiculos(res);
+        const res = await dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,tipo,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion,tarifa_dia,tarifa_semana,tarifa_mes,foto_url&estado=eq.disponible&limit=100`);
+        if (!cancel) setFlotaVehiculos(Array.isArray(res) ? res : []);
       } catch {}
       try {
-        const cb = await dbGet("cuentas_bancarias", "&select=id,banco,numero_cuenta,tipo_cuenta,moneda,notas,titular&order=banco.asc");
-        if (cb) setCuentasBancarias(Array.isArray(cb) ? cb : []);
+        const cb = await dbGet("cuentas_bancarias", `&empresa_id=eq.${empId}&select=id,banco,numero_cuenta,tipo_cuenta,moneda,notas,titular&order=banco.asc`);
+        if (!cancel) setCuentasBancarias(Array.isArray(cb) ? cb : []);
       } catch {}
     })();
-  }, []);
+    return () => { cancel = true; };
+  }, [empId]);
+
+  useEffect(() => {
+    if (!empId) return;
+    let cancel = false;
+    setConfigEmpresaCargada(false);
+    const params = new URLSearchParams({
+      select: "tasa_iva,tasa_cambio,tasa_eur,moneda_def,pago_def,termino_pago_def",
+      id: `eq.${empId}`,
+    });
+    api(`/empresas?${params.toString()}`)
+      .then(rows => {
+        if (cancel) return;
+        if (!Array.isArray(rows) || !rows[0]) {
+          throw new Error("No se encontró la configuración de la empresa activa.");
+        }
+        const settings = rows[0];
+        const ivaValido = settings.tasa_iva !== null
+          && settings.tasa_iva !== undefined
+          && settings.tasa_iva !== ""
+          && Number.isFinite(Number(settings.tasa_iva))
+          && Number(settings.tasa_iva) >= 0
+          && Number(settings.tasa_iva) <= 100;
+        const cambioValido = settings.tasa_cambio !== null
+          && settings.tasa_cambio !== undefined
+          && settings.tasa_cambio !== ""
+          && Number.isFinite(Number(settings.tasa_cambio))
+          && Number(settings.tasa_cambio) > 0;
+        const eurValido = settings.tasa_eur !== null
+          && settings.tasa_eur !== undefined
+          && settings.tasa_eur !== ""
+          && Number.isFinite(Number(settings.tasa_eur))
+          && Number(settings.tasa_eur) > 0;
+        if (!ivaValido || !cambioValido || !eurValido) {
+          throw new Error("Configura la tasa de IVA, USD y EUR de esta empresa antes de crear cotizaciones.");
+        }
+        const numberOr = (value, fallback) =>
+          value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+            ? Number(value)
+            : fallback;
+        setF(prev => ({
+          ...prev,
+          iva_pct: prev.iva_pct === EMPTY_F.iva_pct ? numberOr(settings.tasa_iva, prev.iva_pct) : prev.iva_pct,
+          exch: prev.exch === EMPTY_F.exch ? numberOr(settings.tasa_cambio, prev.exch) : prev.exch,
+          exch_eur: numberOr(settings.tasa_eur, null),
+          moneda_cotizacion: prev.moneda_cotizacion === EMPTY_F.moneda_cotizacion
+            ? settings.moneda_def || prev.moneda_cotizacion
+            : prev.moneda_cotizacion,
+          pago: prev.pago === EMPTY_F.pago ? settings.pago_def || prev.pago : prev.pago,
+          condiciones: prev.condiciones || settings.termino_pago_def || "",
+        }));
+        setConfigEmpresaCargada(true);
+      })
+      .catch(error => {
+        if (cancel) return;
+        setConfigEmpresaCargada(false);
+        showToast(`No se pudo cargar la configuración comercial de la empresa activa: ${error.message}`, "err");
+      });
+    return () => { cancel = true; };
+  }, [empId, initial]);
 
   useEffect(() => {
     if (!f.vehiculo_nombre || !f.fecha_inicio) { setAlertaVeh(null); return; }
@@ -740,7 +799,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
     (async () => {
       try {
         const reservas = await dbGet("reservas",
-          `&select=numero,cliente_nombre,vehiculo_nombre,fecha_inicio,fecha_fin,estado` +
+          `&empresa_id=eq.${empId}&select=numero,cliente_nombre,vehiculo_nombre,fecha_inicio,fecha_fin,estado` +
           `&vehiculo_nombre=eq.${encodeURIComponent(f.vehiculo_nombre)}` +
           `&estado=in.(pendiente,confirmada,en_curso)`);
         const conflictos = (reservas || []).filter(r => {
@@ -753,7 +812,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
           setAlertaVeh({ tipo: "reserva", msg: `Vehiculo ${tipo} (${r.numero} — ${r.cliente_nombre}, ${fmtD(r.fecha_inicio)}${r.fecha_fin ? " → " + fmtD(r.fecha_fin) : ""})` });
         } else {
           const mantenimientos = await dbGet("mantenimiento",
-            `&select=vehiculo_nombre,fecha,fecha_fin,estado,descripcion` +
+            `&empresa_id=eq.${empId}&select=vehiculo_nombre,fecha,fecha_fin,estado,descripcion` +
             `&vehiculo_nombre=eq.${encodeURIComponent(f.vehiculo_nombre)}` +
             `&estado=in.(programado,en_proceso)`);
           const confMant = (mantenimientos || []).filter(m => {
@@ -771,15 +830,13 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
         setAlertaVeh(null);
       }
     })();
-  }, [f.vehiculo_nombre, f.fecha_inicio, f.fecha_fin]);
+  }, [empId, f.vehiculo_nombre, f.fecha_inicio, f.fecha_fin]);
 
   const tarifaFn = (v, d) => { if (!v) return 0; if (d >= 30) return v.mes; if (d >= 8) return v.sem; return v.dia; };
-  const vehCat = CATALOGO.find(v => v.nombre === f.vehiculo_nombre) || null;
   const vehFlota = flotaVehiculos.find(v => `${v.marca||""} ${v.modelo||""}`.trim() === f.vehiculo_nombre) || null;
   const dias = parseInt(f.dias) || 1;
   const rate = parseFloat(f.precio_custom) > 0 ? parseFloat(f.precio_custom)
     : (vehFlota && parseFloat(vehFlota.tarifa_dia) > 0 ? tarifaFn({dia:vehFlota.tarifa_dia,sem:vehFlota.tarifa_semana||vehFlota.tarifa_dia,mes:vehFlota.tarifa_mes||vehFlota.tarifa_dia}, dias)
-    : vehCat ? tarifaFn(vehCat, dias)
     : parseFloat(initial?.costo_vehiculo) || 0);
   const sub_veh = dias * rate;
   const cp = parseFloat(f.costo_piloto) || 0;
@@ -795,7 +852,10 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
   const sub_peajes = f.incl_peajes ? (parseFloat(f.peajes) || 0) : 0;
   const sub_extras = parseFloat(f.extras) || 0;
   const sub_cp = f.carta_poder ? (parseFloat(f.carta_poder_costo) || 0) : 0;
-  const monedaRate = f.moneda_comision === "EUR" ? (parseFloat(f.exch_eur) || 8.50) : (parseFloat(f.exch) || 7.70);
+  const monedaRate = f.moneda_comision === "EUR"
+    ? (Number.isFinite(parseFloat(f.exch_eur)) && parseFloat(f.exch_eur) > 0 ? parseFloat(f.exch_eur) : null)
+    : (parseFloat(f.exch) || null);
+  const tasaValidaParaGuardar = f.moneda_comision !== "EUR" || monedaRate !== null;
   const comisionBancariaUSD = parseFloat(f.comision_bancaria_usd) || 0;
   const sub_comision = comisionBancariaUSD * monedaRate;
   const sub = sub_veh + sub_piloto + sub_hos + sub_ali + sub_comb + sub_peajes + sub_extras + sub_cp + sub_comision;
@@ -807,6 +867,11 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
   const guardar = async (estado) => {
     if (!f.cliente_nombre.trim()) { showToast("Ingresa el nombre del cliente", "err"); return; }
     if (!empId) { showToast("No se puede guardar la cotización porque la empresa activa todavía no está disponible. Espera unos segundos y vuelve a intentarlo", "err"); return; }
+    if (!tasaValidaParaGuardar) { showToast("No existe una tasa EUR válida para esta empresa. Configura tasa_eur antes de continuar.", "err"); return; }
+    if (!initial && !configEmpresaCargada) {
+      showToast("Espera a que se cargue la configuración fiscal y comercial de la empresa activa.", "err");
+      return;
+    }
     setSaving(true);
     try {
       const eId = empId;
@@ -837,7 +902,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
       comision_bancaria: sub_comision,
       comision_bancaria_usd: comisionBancariaUSD,
       moneda_comision: f.moneda_comision || "USD",
-      exch_eur: parseFloat(f.exch_eur) || 8.50,
+      exch_eur: f.moneda_comision === "EUR" ? parseFloat(f.exch_eur) : null,
       itinerario: f.itinerario || "",
       cuentas_pago: Array.isArray(f.cuentas_pago) ? JSON.stringify(f.cuentas_pago.map(String)) : '[]',
         servicios_incluidos: JSON.stringify(serviciosIncluidos),
@@ -882,7 +947,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
           comision_bancaria: sub_comision,
           comision_bancaria_usd: comisionBancariaUSD,
           moneda_comision: f.moneda_comision || "USD",
-          exch_eur: parseFloat(f.exch_eur) || 8.50,
+          exch_eur: f.moneda_comision === "EUR" ? parseFloat(f.exch_eur) : null,
           moneda_cotizacion: f.moneda_cotizacion || "GTQ",
           itinerario: f.itinerario || "",
           cuentas_pago: Array.isArray(f.cuentas_pago) ? JSON.stringify(f.cuentas_pago.map(String)) : '[]',
@@ -930,16 +995,17 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
                     sf("cliente_email", c.email || ""); sf("cliente_telefono", c.telefono || "");
                     const nom = c.nombre || "";
                     const tipo = c.tipo || "empresa";
+                    const empresa = empresaNombre || "la empresa activa";
                     let saludo = "";
                     if (tipo === "persona") {
                       const pn = nom.trim().split(/\s+/)[0] || "";
-                      saludo = (pn.endsWith("a") ? "Estimada " : "Estimado ") + nom + ": Agradecemos su confianza en Transportes Tz'unun. Nos complace presentar la siguiente propuesta de servicio elaborada conforme a su requerimiento.";
+                      saludo = (pn.endsWith("a") ? "Estimada " : "Estimado ") + nom + `: Agradecemos su confianza en ${empresa}. Nos complace presentar la siguiente propuesta de servicio elaborada conforme a su requerimiento.`;
                     } else if (tipo === "gobierno") {
-                      saludo = "Distinguidos representantes de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Agradecemos la oportunidad de presentar nuestra propuesta de servicios de transporte institucional.";
+                      saludo = "Distinguidos representantes de " + nom + `: Reciban un cordial saludo de ${empresa}. Agradecemos la oportunidad de presentar nuestra propuesta de servicios institucionales.`;
                     } else if (["ong", "asociacion", "asociación", "cooperativa", "colectivo", "comite", "comité", "grupo", "social"].includes(tipo)) {
-                      saludo = "Estimados representantes de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Agradecemos la oportunidad de presentar nuestra propuesta de movilidad y logística para el servicio solicitado.";
+                      saludo = "Estimados representantes de " + nom + `: Reciban un cordial saludo de ${empresa}. Agradecemos la oportunidad de presentar nuestra propuesta de servicios para el servicio solicitado.`;
                     } else {
-                      saludo = "Estimados señores de " + nom + ": Reciban un cordial saludo de Transportes Tz'unun. Nos complace presentar nuestra propuesta de servicios de movilidad corporativa.";
+                      saludo = "Estimados señores de " + nom + `: Reciban un cordial saludo de ${empresa}. Nos complace presentar nuestra propuesta de servicios.`;
                     }
                     sf("saludo", saludo);
                   }}
@@ -977,11 +1043,8 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
                 <label style={S.lbl}>VEHICULO</label>
                 <select style={S.sel} value={f.vehiculo_nombre} onChange={e => sf("vehiculo_nombre", e.target.value)}>
                   <option value="">Seleccionar...</option>
-                  <optgroup label="Catalogo">
-                    {CATALOGO.map(v => <option key={"cat_"+v.id} value={v.nombre}>{v.nombre} — Q{fmt(v.dia)}/dia</option>)}
-                  </optgroup>
                   {flotaVehiculos.length > 0 && (
-                    <optgroup label="Flota">
+                    <optgroup label="Flota de la empresa activa">
                       {flotaVehiculos.map(v => {
                         const nom = `${v.marca || ""} ${v.modelo || ""}`.trim();
                         if (!nom) return null;
@@ -1064,7 +1127,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
                   <input style={{ ...S.inp, width: 120 }} type="number" step="0.01" value={f.comision_bancaria_usd} onChange={e => sf("comision_bancaria_usd", e.target.value)} placeholder={`${f.moneda_comision || "USD"}`} />
                   <div style={{ display: "flex", gap: 8, flex: 1 }}>
                     <Fld label="TASA USD"><input style={S.inp} type="number" step="0.01" value={f.exch} onChange={e => sf("exch", e.target.value)} /></Fld>
-                    <Fld label="TASA EUR"><input style={S.inp} type="number" step="0.01" value={f.exch_eur} onChange={e => sf("exch_eur", e.target.value)} /></Fld>
+                    <Fld label="TASA EUR"><input style={S.inp} type="number" step="0.01" value={f.exch_eur ?? ""} readOnly /></Fld>
                   </div>
                   <span style={{ fontSize: 12, color: T.acc, fontWeight: 600, whiteSpace: "nowrap" }}>= Q {fmt(sub_comision)}</span>
                 </div>
@@ -1216,7 +1279,7 @@ function FormCotizacion({ initial, empId, clientes, onSave, onCancel, showToast 
 }
 
 // ─── Página principal ─────────────────────────────────────────────────────────
-export default function PageCotizaciones({ showToast, empId }) {
+export default function PageCotizaciones({ showToast, empId, empresaNombre }) {
   const [clientes, setClientes] = useState([]);
   const [vista, setVista] = useState("lista");
   const [editItem, setEditItem] = useState(null);
@@ -1224,6 +1287,14 @@ export default function PageCotizaciones({ showToast, empId }) {
   const [busqueda, setBusqueda] = useState('');
   const [exportar, setExportar] = useState(false);
   const [previewData, setPreviewData] = useState(null);
+  const generarPDF = async (data, empresaId, mode) => {
+    try {
+      return await generarPDFPremium(data, empresaId, mode);
+    } catch (error) {
+      showToast("No se pudo generar el PDF: " + error.message, "err");
+      return null;
+    }
+  };
 
   const query = filtro === 'todas' ? '' : (filtro === 'orden_venta' ? 'orden_venta=eq.true' : 'estado=eq.'+filtro);
 
@@ -1234,11 +1305,13 @@ export default function PageCotizaciones({ showToast, empId }) {
     columns: ['numero', 'cliente_nombre', 'cliente_nit', 'cliente_dir', 'vehiculo_nombre', 'descripcion_servicio', 'notas'],
     order: 'created_at.desc.nullslast',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const rowsOrdenadas = ordenarNumeracion(rows, "fecha_emision");
 
   useEffect(() => {
+    if (!empId) { setClientes([]); return; }
     dbGet("clientes", `&empresa_id=eq.${empId}&order=codigo.asc,nombre.asc`).then(d => setClientes(Array.isArray(d) ? d : []));
   }, [empId]);
 
@@ -1352,7 +1425,7 @@ export default function PageCotizaciones({ showToast, empId }) {
   };
 
   if (vista === "form") return (
-    <FormCotizacion initial={editItem} empId={empId} clientes={clientes} showToast={showToast}
+    <FormCotizacion initial={editItem} empId={empId} empresaNombre={empresaNombre} clientes={clientes} showToast={showToast}
       onSave={() => { showToast("Guardada"); setEditItem(null); setVista("lista"); load(); }}
       onCancel={() => { setEditItem(null); setVista("lista"); }} />
   );
@@ -1361,6 +1434,7 @@ export default function PageCotizaciones({ showToast, empId }) {
     <div>
       {exportar && (
         <ModalExportar titulo="Cotizaciones" datos={rowsOrdenadas}
+          empresaNombre={empresaNombre}
           campos={[{ label: "Numero", key: "numero" }, { label: "Cliente", key: "cliente_nombre" }, { label: "Vehiculo", key: "vehiculo_nombre" }, { label: "Total GTQ", key: "total_gtq" }, { label: "Estado", key: "estado" }]}
           onClose={() => setExportar(false)} />
       )}
@@ -1410,11 +1484,12 @@ export default function PageCotizaciones({ showToast, empId }) {
                 <div style={{ display: "flex", gap: 5, paddingTop: 10, borderTop: `1px solid ${T.bord}22`, flexWrap: "wrap" }}>
                   <button onClick={async () => {
                     const d = makePDFData(r);
-                    const dataUrl = await generarPDFPremium(d, empId, "preview");
+                    const dataUrl = await generarPDF(d, empId, "preview");
+                    if (!dataUrl) return;
                     const sanitizar = s => (s || "").replace(/[^a-zA-Z0-9À-ÿ\-_ ]/g, "").trim().replace(/\s+/g, "_").slice(0, 40);
                     setPreviewData({ dataUrl, filename: `${r.numero || "COT"}-${sanitizar(r.cliente_nombre)}.pdf`, d, e: empId });
                   }} style={{ ...S.btn("ghost"), fontSize: 11, padding: "4px 9px" }}>Vista Previa</button>
-                  <button onClick={() => generarPDFPremium(makePDFData(r), empId, "download")} style={{ ...S.btn("blue"), fontSize: 11, padding: "4px 9px" }}>Descargar PDF</button>
+                  <button onClick={() => generarPDF(makePDFData(r), empId, "download")} style={{ ...S.btn("blue"), fontSize: 11, padding: "4px 9px" }}>Descargar PDF</button>
                   <button onClick={() => { setEditItem({ ...r, __clon: true }); setVista("form"); }} style={{ ...S.btn("ghost"), fontSize: 11, padding: "4px 9px" }}>Clonar</button>
                   <button onClick={() => { setEditItem(r); setVista("form"); }} style={{ ...S.btn("ghost"), fontSize: 11, padding: "4px 9px" }}>Editar</button>
                   {r.estado === "enviada" && <button onClick={() => chEst(r.id, "aprobada")} style={{ ...S.btn("primary"), fontSize: 11, padding: "4px 9px" }}>Aprobar</button>}
@@ -1447,7 +1522,7 @@ export default function PageCotizaciones({ showToast, empId }) {
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 12, justifyContent: "flex-end" }}>
               <button onClick={() => setPreviewData(null)} style={{ ...S.btn("ghost"), fontSize: 12 }}>Cerrar</button>
-              <button onClick={() => { setPreviewData(null); generarPDFPremium(previewData.d, previewData.e, "download"); }} style={{ ...S.btn("primary"), fontSize: 12 }}>Descargar PDF</button>
+              <button onClick={() => { setPreviewData(null); generarPDF(previewData.d, previewData.e, "download"); }} style={{ ...S.btn("primary"), fontSize: 12 }}>Descargar PDF</button>
             </div>
           </div>
         </div>

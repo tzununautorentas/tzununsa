@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { T, S, fmt, CATALOGO } from '../config.js';
+import { T, S, fmt } from '../config.js';
 
 let uid = Date.now();
 const id = () => ++uid;
@@ -100,18 +100,17 @@ export default function ItinerarioServicio({ value, flotaVehiculos, onChange }) 
                 <label style={S.lbl}>VEHÍCULO</label>
                 <select style={selStyle} value={veh.vehiculo_nombre} onChange={e => {
                   const nom = e.target.value;
-                  const c = CATALOGO.find(x => x.nombre === nom);
                   const f = flotaVehiculos?.find(x => `${x.marca||""} ${x.modelo||""}`.trim() === nom);
-                  const rate = c ? c.dia : (f && parseFloat(f.tarifa_dia) > 0 ? parseFloat(f.tarifa_dia) : 0);
+                  const rate = f && parseFloat(f.tarifa_dia) > 0 ? parseFloat(f.tarifa_dia) : 0;
                   cambiarVeh(vidx, "vehiculo_nombre", nom);
                   if (rate > 0) cambiarVeh(vidx, "costo_vehiculo", rate);
                 }}>
                   <option value="">Seleccionar...</option>
-                  <optgroup label="Catálogo">
-                    {CATALOGO.map(v => <option key={"cat_"+v.id} value={v.nombre}>{v.nombre} — Q{fmt(v.dia)}/dia</option>)}
-                  </optgroup>
+                  {veh.vehiculo_nombre && !flotaVehiculos?.some(v => `${v.marca||""} ${v.modelo||""}`.trim() === veh.vehiculo_nombre) && (
+                    <option value={veh.vehiculo_nombre}>{veh.vehiculo_nombre} — fuera de la flota disponible</option>
+                  )}
                   {flotaVehiculos?.length > 0 && (
-                    <optgroup label="Flota">
+                    <optgroup label="Flota de la empresa activa">
                       {flotaVehiculos.map(v => {
                         const nom = `${v.marca||""} ${v.modelo||""}`.trim();
                         if (!nom) return null;

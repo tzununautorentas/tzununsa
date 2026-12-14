@@ -5,7 +5,7 @@
 // Auto-fill desde: Reservas, Cotizaciones, Clientes, Vehículos
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, siguienteNumero } from '../config.js';
 import { Spinner, Empty, Fld, Badge, Paginador, Buscador, generarPDFEditable } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
@@ -64,9 +64,9 @@ const CLAUSULAS = {
     introProveedor:    "EL ARRENDADOR (Tz'unun AutoRentas) se compromete a:",
     obligacionesProveedor: [
       'Entregar el vehiculo en condiciones adecuadas de funcionamiento, seguridad y limpieza, con su documentacion vigente, de conformidad con el estado registrado en el documento o checklist de entrega correspondiente.',
-      'Mantener vigente el seguro correspondiente al vehiculo durante el periodo del arrendamiento, conforme a las condiciones, limites, exclusiones, procedimientos y demas disposiciones establecidas en la poliza, e informar a EL ARRENDATARIO sobre las condiciones generales de la cobertura y los deducibles que resulten aplicables.',
+      'Informar antes del inicio del arrendamiento si el vehiculo cuenta con cobertura de seguro y, cuando corresponda, facilitar sus condiciones, limites, exclusiones y deducibles vigentes para documentarlos en el anexo aplicable.',
       'Recibir el vehiculo al finalizar el arrendamiento y documentar, cuando corresponda, su estado de devolucion mediante checklist, fotografias u otros medios de verificacion.',
-      'Coordinar y dar seguimiento ante la compania aseguradora a los reclamos o eventos que correspondan, sin que ello implique que EL ARRENDADOR asuma los deducibles que contractualmente correspondan a EL ARRENDATARIO.',
+      'Cuando exista una poliza aplicable, coordinar y dar seguimiento ante la compania aseguradora a los reclamos o eventos que correspondan, sin que ello implique que EL ARRENDADOR asuma los deducibles que contractualmente correspondan a EL ARRENDATARIO.',
       'Atender las demas obligaciones que legal y contractualmente correspondan a EL ARRENDADOR en este contrato.',
       'Responder por los incumplimientos que le sean directamente imputables. Esta responsabilidad queda sujeta a las condiciones, limites, exclusiones y determinaciones de la poliza de seguro y a las circunstancias concretas del evento, sin que se entienda como una garantia ilimitada.',
     ],
@@ -82,7 +82,7 @@ const CLAUSULAS = {
       'Responder por la perdida de documentos, el robo derivado de negligencia y el uso indebido del vehiculo.',
     ],
     seguroParrafos: [
-      "Todos los vehiculos de Tz'unun AutoRentas cuentan con seguro vigente con cobertura integral, conforme a las condiciones, limites, exclusiones y demas disposiciones establecidas por la compania aseguradora. La tarifa del arrendamiento incluye dicha cobertura de seguro.",
+      'Las condiciones, alcance, exclusiones y deducibles de cualquier cobertura aplicable seran exclusivamente los indicados en la poliza vigente que corresponda al vehiculo y en el anexo entregado al cliente. Este contrato y la tarifa indicada no acreditan por si mismos la existencia de una poliza ni que su costo este incluido.',
       'En caso de accidente, dano, robo u otro evento cubierto que genere la aplicacion de un deducible conforme a la poliza, dicho deducible sera responsabilidad de EL ARRENDATARIO. La existencia de cobertura de seguro no elimina esta responsabilidad cuando, conforme a las condiciones de la poliza y a las circunstancias del evento, proceda su aplicacion. La tarifa del arrendamiento no contempla la absorcion, eliminacion ni reduccion del deducible.',
       'La determinacion de la cobertura, de las exclusiones aplicables y del monto del deducible correspondiente corresponde a las condiciones de la poliza y a la evaluacion de la aseguradora.',
       'Las situaciones no cubiertas se rigen por las exclusiones de la poliza. Cuando un evento quede fuera de cobertura, la responsabilidad de las partes se determinara conforme a este contrato y a las circunstancias concretas del evento.',
@@ -273,7 +273,7 @@ const EF = {
   concepto: 'renta', total_gtq: 0, metodo_pago: 'efectivo',
   anticipo: 0, condiciones_cancelacion: '',
   banco: 'Banrural', numero_cuenta: '', tipo_cuenta: 'Monetaria', titular: '',
-  deducible_colision: 5000, deducible_robo: 10000, deducible_terceros: 3000,
+  deducible_colision: '', deducible_robo: '', deducible_terceros: '',
   // Facturacion
   factura_nombre: '', factura_nit: 'CF',
   // Conductores (array serializado como JSON)
@@ -293,9 +293,6 @@ const EF = {
   frecuencia: '', tarifacion: '', tipo_carga: '', responsable_entrega: '',
   reserva_id: '', cotizacion_id: '',
 };
-
-// ─── Generador de numero de contrato ─────────────────────────────
-const genNumero = () => 'CONT-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-5);
 
 // ─── Componente Firma Digital (Canvas) ───────────────────────────
 function FirmaDigital({ valor, onChange, label }) {
@@ -410,7 +407,15 @@ function ChecklistVehiculo({ titulo, valor, onChange }) {
 // ═══════════════════════════════════════════════════════════════════
 // GENERADOR DE PDF — HTML profesional
 // ═══════════════════════════════════════════════════════════════════
-function buildContratoHTML(contrato) {
+function sustituirNombreEmpresa(valor, nombre) {
+  if (Array.isArray(valor)) return valor.map(item => sustituirNombreEmpresa(item, nombre));
+  if (valor && typeof valor === 'object') {
+    return Object.fromEntries(Object.entries(valor).map(([key, item]) => [key, sustituirNombreEmpresa(item, nombre)]));
+  }
+  return typeof valor === 'string' ? valor.replace(/Tz'unun AutoRentas/gi, nombre) : valor;
+}
+
+function buildContratoHTML(contrato, empresa = {}) {
   const conductores = JSON.parse(contrato.conductores || '[]');
   const checkSal    = JSON.parse(contrato.checklist_salida  || '{}');
   const checkRet    = JSON.parse(contrato.checklist_retorno || '{}');
@@ -480,7 +485,8 @@ function buildContratoHTML(contrato) {
   `;
   const tipo       = getContractType(contrato.tipo);
   const esServicio = tipo !== 'renta';
-  const C          = getContractClauses(tipo);
+  const empresaNombre = empresa.nombre || '';
+  const C          = sustituirNombreEmpresa(getContractClauses(tipo), empresaNombre);
   const F          = getContractFields(tipo);
   const tituloDoc  = getContractTitle(tipo);
   // Numeración de secciones para contratos de renta (los servicios conservan su numeración original)
@@ -488,7 +494,7 @@ function buildContratoHTML(contrato) {
   let secN         = 4; // I–IV son fijos (partes, objeto, plazo, pago)
   const seguroTxt  = C.seguroParrafos || [];
   const cargosTxt  = C.cargosParrafos || [];
-  const logoURL    = window.location.origin + '/icons/Logo_Tzunun_Transp.png';
+  const logoURL    = empresa.logo_url || '';
   const svcList    = listaServicios(contrato);
   const saldo      = (parseFloat(contrato.total_gtq) || 0) - (parseFloat(contrato.anticipo) || 0);
 
@@ -496,11 +502,12 @@ function buildContratoHTML(contrato) {
   <!-- HEADER -->
   <div class="header">
     <div class="brand" style="display:flex;align-items:center;gap:12px">
-      <img src="${logoURL}" alt="Tz'unun AutoRentas" style="height:50px;width:auto;object-fit:contain" />
+      ${logoURL ? `<img src="${logoURL}" alt="${empresaNombre}" style="height:50px;width:auto;object-fit:contain" />` : ''}
       <div>
-        <h1>Tz'unun AutoRentas</h1>
-        <p>Servicios de Movilidad · Transporte Corporativo · Logistica</p>
-        <p>Guatemala, Centroamerica</p>
+        <h1>${empresaNombre}</h1>
+        ${empresa.eslogan ? `<p>${empresa.eslogan}</p>` : ''}
+        ${empresa.direccion ? `<p>${empresa.direccion}</p>` : ''}
+        ${empresa.nit ? `<p>NIT: ${empresa.nit}</p>` : ''}
       </div>
     </div>
     <div class="doc-info">
@@ -517,8 +524,8 @@ function buildContratoHTML(contrato) {
     <div class="section-title">I. Partes contratantes</div>
     <div class="data-grid">
       <div class="data-box">
-        <div style="font-size:9px;font-weight:700;color:#94A3B8;margin-bottom:8px">${C.rolArrendador} — TZ'UNUN AUTORENTAS</div>
-        <div class="data-item"><label>Empresa</label><span>Tz'unun AutoRentas</span></div>
+        <div style="font-size:9px;font-weight:700;color:#94A3B8;margin-bottom:8px">${C.rolArrendador} — ${empresaNombre}</div>
+        <div class="data-item"><label>Empresa</label><span>${empresaNombre}</span></div>
         <div class="data-item" style="margin-top:6px"><label>Representante legal</label><span>${contrato.representante_nombre || '________________________________'}</span></div>
         <div class="data-item" style="margin-top:6px"><label>DPI Representante</label><span>${contrato.representante_dpi || '________________________________'}</span></div>
         ${contrato.patente_comercio ? `<div class="data-item" style="margin-top:6px"><label>Patente de comercio</label><span>${contrato.patente_comercio}</span></div>` : ''}
@@ -698,9 +705,9 @@ function buildContratoHTML(contrato) {
     <table>
       <thead><tr><th>Tipo de siniestro</th><th>Deducible a cargo del arrendatario</th></tr></thead>
       <tbody>
-        <tr><td>Colisiones y vuelcos</td><td style="font-weight:700">Q ${fmt(contrato.deducible_colision||5000)}</td></tr>
-        <tr><td>Robo o hurto</td><td style="font-weight:700">Q ${fmt(contrato.deducible_robo||10000)}</td></tr>
-        <tr><td>Danos a terceros</td><td style="font-weight:700">Q ${fmt(contrato.deducible_terceros||3000)}</td></tr>
+        <tr><td>Colisiones y vuelcos</td><td style="font-weight:700">${Number(contrato.deducible_colision) > 0 ? `Q ${fmt(contrato.deducible_colision)}` : 'Segun poliza o anexo'}</td></tr>
+        <tr><td>Robo o hurto</td><td style="font-weight:700">${Number(contrato.deducible_robo) > 0 ? `Q ${fmt(contrato.deducible_robo)}` : 'Segun poliza o anexo'}</td></tr>
+        <tr><td>Danos a terceros</td><td style="font-weight:700">${Number(contrato.deducible_terceros) > 0 ? `Q ${fmt(contrato.deducible_terceros)}` : 'Segun poliza o anexo'}</td></tr>
       </tbody>
     </table>
     ${seguroTxt.slice(1).map(p => `<p style="font-size:10px;color:#64748B;margin-top:6px;line-height:1.6">${p}</p>`).join('')}
@@ -790,7 +797,7 @@ function buildContratoHTML(contrato) {
       <div class="firma-box">
         ${contrato.firma_arrendador ? `<img src="${contrato.firma_arrendador}" class="firma-img" alt="Firma arrendador"/>` : '<div class="firma-img"></div>'}
         <div class="firma-line">
-          <div class="firma-name">Tz'unun AutoRentas</div>
+          <div class="firma-name">${empresaNombre}</div>
           <div class="firma-title">${C.rolArrendador}</div>
           <div style="font-size:9px;color:#94A3B8;margin-top:2px">${contrato.representante_nombre || ''}</div>
         </div>
@@ -807,8 +814,8 @@ function buildContratoHTML(contrato) {
   </div>
 
   <div class="footer">
-    <strong>Tz'unun AutoRentas</strong> — Conduciendo confianza, llegando mas lejos.<br/>
-    Contrato No. ${contrato.numero} | Guatemala, Centroamerica | ${new Date().toLocaleDateString('es-GT')}
+    <strong>${empresaNombre}</strong>${empresa.titulo_footer ? ` — ${empresa.titulo_footer}` : ''}<br/>
+    ${empresa.direccion || ''} | NIT: ${empresa.nit || '—'} | Contrato No. ${contrato.numero} | ${new Date().toLocaleDateString('es-GT')}
   </div>
 
   `;
@@ -819,17 +826,24 @@ function buildContratoHTML(contrato) {
 // Abre el documento en una pestana e invoca window.print(): para guardar el
 // archivo se elige "Guardar como PDF" en el dialogo. Los margenes y la
 // paginacion los controla la hoja de estilos de la plantilla (ver @page/print).
-const generarPDFContrato = (contrato) => {
-  const { html, css } = buildContratoHTML(contrato);
-  const numero = contrato.numero || 'S-N';
-  generarPDFEditable({ html, css, filename: `Contrato_${numero}.pdf` });
+const generarPDFContrato = async (contrato, empId, showToast) => {
+  if (!empId) { showToast('Selecciona una empresa antes de generar el contrato', 'err'); return; }
+  const empresa = (await dbGet('empresas', `&select=*&id=eq.${empId}`))[0];
+  if (!empresa?.id) { showToast('No se pudo cargar la identidad de la empresa activa', 'err'); return; }
+  try {
+    const { html, css } = buildContratoHTML(contrato, empresa);
+    const numero = contrato.numero || 'S-N';
+    generarPDFEditable({ html, css, filename: `Contrato_${numero}.pdf` });
+  } catch (error) {
+    showToast('No se pudo generar el PDF: ' + error.message, 'err');
+  }
 };
 
 // ═══════════════════════════════════════════════════════════════════
 // FORMULARIO MULTI-PASO
 // ═══════════════════════════════════════════════════════════════════
-function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
-  const [f, setF]           = useState(initial ? { ...EF, ...initial } : { ...EF, numero: genNumero() });
+function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToast }) {
+  const [f, setF]           = useState(initial ? { ...EF, ...initial } : { ...EF, numero: '' });
   const [paso, setPaso]     = useState(1);
   const [saving, setSaving] = useState(false);
   const [vehiculos, setVehiculos] = useState([]);
@@ -837,19 +851,25 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
   const [cuentasBancarias, setCuentasBancarias] = useState([]);
   const sf = (k, v) => setF(p => ({ ...p, [k]: v }));
   const F = getContractFields(f.tipo);
-  const C = getContractClauses(f.tipo);
+  const C = sustituirNombreEmpresa(getContractClauses(f.tipo), empresaNombre || '');
 
   useEffect(() => {
+    if (!empId) {
+      setVehiculos([]);
+      setReservas([]);
+      setCuentasBancarias([]);
+      return;
+    }
     Promise.all([
-      dbGet('vehiculos', '&order=marca.asc'),
-      dbGet('reservas', '&estado=in.(confirmada,en_curso)&order=fecha_inicio.desc&limit=50'),
-      dbGet('cuentas_bancarias', '&select=id,banco,numero_cuenta,tipo_cuenta,moneda,titular&order=banco.asc'),
+      dbGet('vehiculos', `&empresa_id=eq.${empId}&order=marca.asc`),
+      dbGet('reservas', `&empresa_id=eq.${empId}&estado=in.(confirmada,en_curso)&order=fecha_inicio.desc&limit=50`),
+      dbGet('cuentas_bancarias', `&empresa_id=eq.${empId}&select=id,banco,numero_cuenta,tipo_cuenta,moneda,titular&order=banco.asc`),
     ]).then(([v, r, cb]) => {
       setVehiculos(Array.isArray(v) ? v : []);
       setReservas(Array.isArray(r) ? r : []);
       setCuentasBancarias(Array.isArray(cb) ? cb : []);
     });
-  }, []);
+  }, [empId]);
 
   // Auto-fill datos bancarios desde cuenta del módulo Banca
   const cargarCuentaBancaria = (id) => {
@@ -907,16 +927,18 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
 
   const guardar = async () => {
     if (!f.cliente_nombre.trim()) { showToast('Nombre del arrendatario requerido', 'err'); return; }
+    if (!empId) { showToast('Selecciona una empresa activa', 'err'); return; }
     setSaving(true);
     // Convierte cadenas vacías en null para campos UUID y fecha
     // Supabase/PostgreSQL no acepta "" en columnas UUID o DATE
     const uuid  = (v) => (v && String(v).trim().length > 8 ? v : null);
     const fecha = (v) => (v && String(v).trim().length >= 8 ? v : null);
     try {
+      const numeroContrato = initial?.id ? (f.numero || null) : await siguienteNumero('contratos', empId);
       const payload = {
         // Campos de texto — se envían tal cual
         empresa_id:           empId,
-        numero:               f.numero               || null,
+        numero:               numeroContrato,
         tipo:                 f.tipo                 || 'renta',
         estado:               f.estado               || 'borrador',
         fecha:                fecha(f.fecha)         || today(),
@@ -975,9 +997,9 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
         total_gtq:            parseFloat(f.total_gtq)            || 0,
         km_salida:            parseInt(f.km_salida)              || 0,
         km_retorno:           parseInt(f.km_retorno)             || 0,
-        deducible_colision:   parseFloat(f.deducible_colision)   || 5000,
-        deducible_robo:       parseFloat(f.deducible_robo)       || 10000,
-        deducible_terceros:   parseFloat(f.deducible_terceros)   || 3000,
+        deducible_colision:   parseFloat(f.deducible_colision)   || 0,
+        deducible_robo:       parseFloat(f.deducible_robo)       || 0,
+        deducible_terceros:   parseFloat(f.deducible_terceros)   || 0,
         // Campos UUID — null si están vacíos (nunca "")
         cliente_id:    uuid(f.cliente_id),
         vehiculo_id:   uuid(f.vehiculo_id),
@@ -1072,7 +1094,7 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div style={S.card}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: T.mut, marginBottom: 12, letterSpacing: 1 }}>{C.rolArrendador} — TZ'UNUN</div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: T.mut, marginBottom: 12, letterSpacing: 1 }}>{C.rolArrendador} — {empresaNombre}</div>
               <div style={{ display: 'grid', gap: 11 }}>
                 <Fld label="REPRESENTANTE LEGAL">
                   <input style={S.inp} value={f.representante_nombre} onChange={e => sf('representante_nombre', e.target.value)} placeholder="Nombre completo" />
@@ -1398,7 +1420,7 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             <div style={S.card}>
-              <FirmaDigital label={`FIRMA DEL ${C.rolArrendador} (Tz'unun AutoRentas)`}
+              <FirmaDigital label={`FIRMA DEL ${C.rolArrendador} (${empresaNombre})`}
                 valor={f.firma_arrendador} onChange={v => sf('firma_arrendador', v)} />
             </div>
             <div style={S.card}>
@@ -1411,7 +1433,7 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
               Vista previa del contrato
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
-              <button onClick={() => generarPDFContrato(f)} style={{ ...S.btn('blue'), flex: 1 }}>
+              <button onClick={() => generarPDFContrato(f, empId, showToast)} style={{ ...S.btn('blue'), flex: 1 }}>
                 Generar PDF editable
               </button>
               <button onClick={() => navigator.clipboard?.writeText(f.numero).then(() => showToast('Numero copiado'))}
@@ -1441,7 +1463,7 @@ function FormContrato({ initial, empId, onSave, onCancel, showToast }) {
 // ═══════════════════════════════════════════════════════════════════
 // PÁGINA PRINCIPAL
 // ═══════════════════════════════════════════════════════════════════
-export default function PageContratos({ showToast, empId }) {
+export default function PageContratos({ showToast, empId, empresaNombre = "" }) {
   const [vista,    setVista]    = useState('lista');
   const [editItem, setEditItem] = useState(null);
   const [filtro,   setFiltro]   = useState('todos');
@@ -1454,6 +1476,7 @@ export default function PageContratos({ showToast, empId }) {
     columns: ['numero', 'cliente_nombre', 'vehiculo_nombre', 'vehiculo_placa', 'cliente_nit', 'vehiculo_marca', 'vehiculo_modelo', 'concepto', 'observaciones', 'factura_nombre', 'factura_nit'],
     order: 'created_at.desc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const del = async (id) => {
@@ -1465,7 +1488,7 @@ export default function PageContratos({ showToast, empId }) {
   };
 
   if (vista === 'form') return (
-    <FormContrato initial={editItem} empId={empId} showToast={showToast}
+    <FormContrato initial={editItem} empId={empId} empresaNombre={empresaNombre} showToast={showToast}
       onSave={() => { setVista('lista'); setEditItem(null); reload(); }}
       onCancel={() => { setVista('lista'); setEditItem(null); }} />
   );
@@ -1542,7 +1565,7 @@ export default function PageContratos({ showToast, empId }) {
                   </div>
                 </div>
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
-                  <button onClick={() => generarPDFContrato(r)}
+                  <button onClick={() => generarPDFContrato(r, empId, showToast)}
                     style={{ ...S.btn("blue"), padding: "3px 7px", fontSize: 10 }}>
                     PDF
                   </button>

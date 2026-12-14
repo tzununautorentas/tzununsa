@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect } from 'react';
-import { T, S, fmt, dbGet, dbIns, dbUpd, dbDel, CATALOGO, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
+import { T, S, fmt, dbGet, dbIns, dbUpd, dbDel, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
 import { Spinner, Fld } from '../components/shared.jsx';
 
 const SECCIONES = [
@@ -85,13 +85,13 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Datos de la Empresa</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-          <Fld label="NOMBRE"><input style={S.inp} value={emp.nombre || ""} onChange={e => se("nombre", e.target.value)} placeholder="Tz'unun AutoRentas" /></Fld>
+          <Fld label="NOMBRE"><input style={S.inp} value={emp.nombre || ""} onChange={e => se("nombre", e.target.value)} placeholder="Nombre legal de la empresa" /></Fld>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="NIT"><input style={S.inp} value={emp.nit || ""} onChange={e => se("nit", e.target.value)} placeholder="16693949" /></Fld>
-            <Fld label="TELÉFONO"><input style={S.inp} value={emp.telefono || ""} onChange={e => se("telefono", e.target.value)} placeholder="502-31221538" /></Fld>
+            <Fld label="NIT"><input style={S.inp} value={emp.nit || ""} onChange={e => se("nit", e.target.value)} placeholder="NIT" /></Fld>
+            <Fld label="TELÉFONO"><input style={S.inp} value={emp.telefono || ""} onChange={e => se("telefono", e.target.value)} placeholder="+502 0000-0000" /></Fld>
           </div>
-          <Fld label="EMAIL"><input style={S.inp} value={emp.email || ""} onChange={e => se("email", e.target.value)} placeholder="tzununautorentas@gmail.com" /></Fld>
-          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="2da. Avenida 0-68, Col. Bran, Zona 3" /></Fld>
+          <Fld label="EMAIL"><input style={S.inp} value={emp.email || ""} onChange={e => se("email", e.target.value)} placeholder="contacto@empresa.com" /></Fld>
+          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="Dirección fiscal o comercial" /></Fld>
           <Fld label="ESLOGAN"><input style={S.inp} value={emp.eslogan || ""} onChange={e => se("eslogan", e.target.value)} placeholder="Servicios de Movilidad Corporativa" /></Fld>
           <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
             {saving ? "Guardando..." : "Guardar cambios"}
@@ -105,7 +105,7 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
             {emp.logo_url ? (
               <img src={emp.logo_url} alt="Logo" style={{ width: 80, height: 80, borderRadius: 10, objectFit: "contain", background: T.surf }} />
             ) : (
-              <div style={{ width: 80, height: 80, borderRadius: 10, background: T.accDim, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28, fontWeight: 900, color: T.acc }}>T</div>
+              <div style={{ width: 80, height: 80, borderRadius: 10, background: T.accDim, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28, fontWeight: 900, color: T.acc }}>{(emp.nombre || "E").trim().charAt(0).toUpperCase()}</div>
             )}
             <label style={{ ...S.btn("primary"), fontSize: 11, cursor: "pointer" }}>
               {emp.logo_url ? "Cambiar logo" : "Subir logo"}
@@ -124,18 +124,18 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
               {emp.logo_url ? (
                 <img src={emp.logo_url} alt="Logo" style={{ width: 44, height: 44, borderRadius: 10, objectFit: "contain" }} />
               ) : (
-                <div style={{ width: 44, height: 44, borderRadius: 10, background: T.accDim, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 900, color: T.acc }}>T</div>
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: T.accDim, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 900, color: T.acc }}>{(emp.nombre || "E").trim().charAt(0).toUpperCase()}</div>
               )}
               <div>
-                <div style={{ fontSize: 14, fontWeight: 800, color: T.acc }}>{emp.nombre || "Tz'unun AutoRentas"}</div>
-                <div style={{ fontSize: 10, color: T.sub }}>{emp.eslogan || "Servicios de Movilidad Corporativa"}</div>
+                <div style={{ fontSize: 14, fontWeight: 800, color: T.acc }}>{emp.nombre || "Empresa activa"}</div>
+                <div style={{ fontSize: 10, color: T.sub }}>{emp.eslogan || "Eslogan no configurado"}</div>
               </div>
             </div>
             <div style={{ fontSize: 11, color: T.sub, lineHeight: 1.8 }}>
-              <div>{emp.direccion || "2da. Av. 0-68, Col. Bran, Zona 3"}</div>
-              <div>{emp.telefono || "502-31221538"}</div>
-              <div>{emp.email || "tzununautorentas@gmail.com"}</div>
-              <div>NIT: {emp.nit || "16693949"}</div>
+              <div>{emp.direccion || "Dirección no configurada"}</div>
+              <div>{emp.telefono || "Teléfono no configurado"}</div>
+              <div>{emp.email || "Correo no configurado"}</div>
+              <div>NIT: {emp.nit || "No configurado"}</div>
             </div>
           </div>
         </div>
@@ -167,7 +167,7 @@ function PanelPerfil({ emp, setEmp, guardarEmp, saving }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
           <Fld label="PERSONA DE CONTACTO"><input style={S.inp} value={emp.contacto || ""} onChange={e => se("contacto", e.target.value)} placeholder="Oscar Gálvez" /></Fld>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="TEL. CONTACTO"><input style={S.inp} value={emp.tel_contacto || ""} onChange={e => se("tel_contacto", e.target.value)} placeholder="502-31221538" /></Fld>
+            <Fld label="TEL. CONTACTO"><input style={S.inp} value={emp.tel_contacto || ""} onChange={e => se("tel_contacto", e.target.value)} placeholder="+502 0000-0000" /></Fld>
             <Fld label="EMAIL CONTACTO"><input style={S.inp} value={emp.email_contacto || ""} onChange={e => se("email_contacto", e.target.value)} placeholder="oscar@tzununsa.com" /></Fld>
           </div>
           <Fld label="SITIO WEB"><input style={S.inp} value={emp.web || ""} onChange={e => se("web", e.target.value)} placeholder="https://tzununsa.com" /></Fld>
@@ -561,9 +561,9 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
         <div style={S.card}>
           <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 12 }}>Nueva empresa</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="NOMBRE *"><input style={S.inp} value={form.nombre} onChange={e => sf("nombre", e.target.value)} placeholder="Tz'unun AutoRentas" /></Fld>
-            <Fld label="NIT"><input style={S.inp} value={form.nit} onChange={e => sf("nit", e.target.value)} placeholder="16693949" /></Fld>
-            <Fld label="TELÉFONO"><input style={S.inp} value={form.telefono} onChange={e => sf("telefono", e.target.value)} placeholder="502-31221538" /></Fld>
+            <Fld label="NOMBRE *"><input style={S.inp} value={form.nombre} onChange={e => sf("nombre", e.target.value)} placeholder="Nombre legal de la empresa" /></Fld>
+            <Fld label="NIT"><input style={S.inp} value={form.nit} onChange={e => sf("nit", e.target.value)} placeholder="NIT" /></Fld>
+            <Fld label="TELÉFONO"><input style={S.inp} value={form.telefono} onChange={e => sf("telefono", e.target.value)} placeholder="+502 0000-0000" /></Fld>
             <Fld label="EMAIL"><input style={S.inp} value={form.email} onChange={e => sf("email", e.target.value)} placeholder="empresa@dominio.com" /></Fld>
             <Fld label="ESLOGAN"><input style={S.inp} value={form.eslogan} onChange={e => sf("eslogan", e.target.value)} placeholder="Movilidad corporativa" /></Fld>
             <Fld label="ADMIN (CORREO, OPCIONAL)"><input style={S.inp} value={form.admin_email} onChange={e => sf("admin_email", e.target.value)} placeholder="admin@dominio.com" /></Fld>
@@ -743,16 +743,23 @@ function PanelRoles({ showToast }) {
 function PanelImpuestos({ empId, showToast }) {
   const [iva, setIva] = useState(5);
   const [exch, setExch] = useState(7.70);
+  const [exchEur, setExchEur] = useState("");
   useEffect(() => {
-    dbGet("empresas", `&select=id&id=eq.${empId}`).then(d => {
+    dbGet("empresas", `&select=id,tasa_iva,tasa_cambio,tasa_eur&id=eq.${empId}`).then(d => {
       if (d?.[0]) {
         if (d[0].tasa_iva) setIva(d[0].tasa_iva);
         if (d[0].tasa_cambio) setExch(d[0].tasa_cambio);
+        setExchEur(d[0].tasa_eur !== null && d[0].tasa_eur !== undefined ? String(d[0].tasa_eur) : "");
       }
     });
   }, [empId]);
   const guardar = async () => {
-    await dbUpd("empresas", empId, { tasa_iva: iva, tasa_cambio: exch });
+    const eur = Number(exchEur);
+    if (!Number.isFinite(eur) || eur <= 0) {
+      showToast("La tasa EUR debe ser mayor que cero", "err");
+      return;
+    }
+    await dbUpd("empresas", empId, { tasa_iva: iva, tasa_cambio: exch, tasa_eur: eur });
     showToast("Configuración fiscal guardada");
   };
   return (
@@ -766,6 +773,9 @@ function PanelImpuestos({ empId, showToast }) {
           <span style={{ color: T.sub }}>1 USD =</span>
           <span style={{ fontWeight: 800, color: T.acc }}>Q {fmt(exch)}</span>
         </div>
+        <label style={{ ...S.lbl, marginTop: 12 }}>GTQ por 1 EUR</label>
+        <input style={{ ...S.inp, fontSize: 20, fontWeight: 700, color: T.acc }}
+          type="number" step="0.01" value={exchEur} onChange={e => setExchEur(e.target.value)} placeholder="Sin tasa configurada" />
       </div>
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Régimen Fiscal (IVA)</div>
@@ -985,7 +995,7 @@ function PanelPDF({ emp, setEmp }) {
           <Fld label="MENSAJE DE CIERRE CORPORATIVO">
             <textarea style={{ ...S.inp, minHeight: 60, resize: "vertical" }} value={emp.cierre_corporativo || ""}
               onChange={e => se("cierre_corporativo", e.target.value)}
-              placeholder="En Tz'unun AutoRentas nos comprometemos a brindarle un servicio seguro, puntual y a la altura de sus requerimientos. Quedamos a su disposición para cualquier consulta o ajuste adicional." />
+              placeholder="Escribe el mensaje comercial que se mostrará en los documentos de esta empresa." />
           </Fld>
           <div style={{ background: T.surf, borderRadius: 10, padding: 12, fontSize: 11, color: T.sub, border: `1px solid ${T.bord}` }}>
             <div style={{ fontWeight: 700, color: T.acc, marginBottom: 4 }}>Vista previa del cierre en PDF:</div>
@@ -1032,8 +1042,8 @@ function PanelFirmaDigital({ emp, setEmp }) {
             </div>
           </Fld>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="TELÉFONO"><input style={S.inp} value={emp.tel_firmante || ""} onChange={e => se("tel_firmante", e.target.value)} placeholder="502-31221538" /></Fld>
-            <Fld label="CORREO"><input style={S.inp} value={emp.email_contacto || emp.email || ""} onChange={e => se("email_contacto", e.target.value)} placeholder="propuestas@tzunun.com" /></Fld>
+            <Fld label="TELÉFONO"><input style={S.inp} value={emp.tel_firmante || ""} onChange={e => se("tel_firmante", e.target.value)} placeholder="+502 0000-0000" /></Fld>
+            <Fld label="CORREO"><input style={S.inp} value={emp.email_contacto || emp.email || ""} onChange={e => se("email_contacto", e.target.value)} placeholder="contacto@empresa.com" /></Fld>
           </div>
           <Fld label="FIRMA DIGITAL (OPCIONAL)">
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -1056,7 +1066,7 @@ function PanelFirmaDigital({ emp, setEmp }) {
             {emp.firma_digital && <img src={emp.firma_digital} alt="Firma" style={{ height: 40, marginBottom: 4 }} />}
             <div style={{ fontWeight: 600, color: T.txt }}>{emp.firmante || "Oscar Gálvez"}</div>
             <div style={{ color: T.mut }}>{emp.cargo_firmante && emp.cargo_firmante !== "__otro__" ? emp.cargo_firmante : emp.cargo_firmante_custom || "Coordinador de Servicios Corporativos"}</div>
-            <div style={{ color: T.mut }}>Cel. {emp.tel_firmante || "+502 3122 1538"} · {emp.email_contacto || emp.email || "propuestas@tzunun.com"}</div>
+            <div style={{ color: T.mut }}>Cel. {emp.tel_firmante || "Teléfono no configurado"} · {emp.email_contacto || emp.email || "Correo no configurado"}</div>
           </div>
         </div>
       </div>
@@ -1171,13 +1181,13 @@ function PanelEmisores({ empId, showToast }) {
               <input style={S.inp} value={form.nombre_entidad || ""} onChange={e => sf("nombre_entidad", e.target.value)} placeholder="Transportes Tz'unun" />
             </Fld>
             <Fld label="NIT">
-              <input style={S.inp} value={form.nit || ""} onChange={e => sf("nit", e.target.value)} placeholder="16693949" />
+              <input style={S.inp} value={form.nit || ""} onChange={e => sf("nit", e.target.value)} placeholder="NIT" />
             </Fld>
             <Fld label="DIRECCIÓN">
               <input style={S.inp} value={form.direccion || ""} onChange={e => sf("direccion", e.target.value)} placeholder="Dirección fiscal" />
             </Fld>
             <Fld label="TELÉFONO">
-              <input style={S.inp} value={form.telefono || ""} onChange={e => sf("telefono", e.target.value)} placeholder="502-31221538" />
+              <input style={S.inp} value={form.telefono || ""} onChange={e => sf("telefono", e.target.value)} placeholder="+502 0000-0000" />
             </Fld>
             <Fld label="EMAIL CONTACTO">
               <input style={S.inp} value={form.email_contacto || ""} onChange={e => sf("email_contacto", e.target.value)} placeholder="propuestas@..." />

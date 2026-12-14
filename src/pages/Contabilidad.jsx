@@ -28,7 +28,7 @@ const TABS = [
 const LINEA_VACIA = { cuenta_id: "", descripcion: "", debe: "", haber: "" };
 
 // ══════════════════════════════════════════════════════════════════
-export default function PageContabilidad({ showToast, empId }) {
+export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   const [tab, setTab]           = useState("catalogo");
   const [cuentas, setCuentas]   = useState([]);
   const [asientos, setAsientos] = useState([]);
@@ -263,7 +263,7 @@ export default function PageContabilidad({ showToast, empId }) {
       .total{font-weight:bold;background:#f1f5f9!important}
     `;
     const html = `
-    <h2>Tz'unun AutoRentas — ${titulo}</h2>
+    <h2>${empresaNombre || "Empresa activa"} — ${titulo}</h2>
     <p>Generado: ${new Date().toLocaleDateString("es-GT", { day: "2-digit", month: "long", year: "numeric" })}</p>
     <table><thead><tr>${columnas.map(c => `<th>${c.label}</th>`).join("")}</tr></thead>
     <tbody>${filas.map(f => `<tr>${columnas.map(c => `<td>${f[c.key] ?? ""}</td>`).join("")}</tr>`).join("")}</tbody>

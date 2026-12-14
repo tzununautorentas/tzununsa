@@ -17,6 +17,10 @@ export class ErrBoundary extends Component {
   }
 }
 
+const escaparHtml = (valor) => String(valor ?? "").replace(/[&<>"']/g, caracter => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+}[caracter]));
+
 // --- PDF Helper (html2canvas+jsPDF) ---
 export function cargarScript(url) {
   return new Promise((resolve, reject) => {
@@ -219,7 +223,7 @@ export function Badge({ c, bg, l, small }) {
 }
 
 // --- Modal Exportar ---
-export function ModalExportar({ titulo, datos, campos, onClose, extraEncabezado }) {
+export function ModalExportar({ titulo, datos, campos, onClose, extraEncabezado, empresaNombre }) {
   const [formato, setFormato] = useState("csv");
   const [fi, setFi] = useState("");
   const [ff, setFf] = useState("");
@@ -235,7 +239,7 @@ export function ModalExportar({ titulo, datos, campos, onClose, extraEncabezado 
     if (formato === "pdf") {
       const tds = r => campos.map(c => `<td${c.cls ? ` class="${c.cls}"` : ""}>${c.render ? c.render(r) : (r[c.key] ?? "")}</td>`).join("");
       const html = `<div style="padding:20px;font-size:11px">
-      <h2 style="margin-bottom:2px;color:#1B2D5C">Tz'unun AutoRentas - ${titulo}</h2>
+      <h2 style="margin-bottom:2px;color:#1B2D5C">${empresaNombre ? `${escaparHtml(empresaNombre)} - ` : ""}${titulo}</h2>
       ${extraEncabezado ? `<div style="font-size:10px;color:#666;margin-bottom:16px">${extraEncabezado}</div>` : `<p style="margin-top:0">${filtered.length} registros - ${new Date().toLocaleDateString("es-GT")}</p>`}
       <table style="width:100%;border-collapse:collapse"><thead><tr style="background:#1B2D5C;color:#fff">${campos.map(c => `<th style="padding:6px 8px;text-align:left;white-space:nowrap">${c.label}</th>`).join("")}</tr></thead>
       <tbody>${filtered.map(r => `<tr>${tds(r)}</tr>`).join("")}</tbody>
@@ -304,8 +308,13 @@ export function BuscadorCliente({ value, onChange, onSelect, empId }) {
   const ref = useRef(null);
 
   useEffect(() => {
-    dbGet("clientes", "&order=nombre.asc").then(d => setClientes(Array.isArray(d) ? d : []));
-  }, []);
+    if (!empId) {
+      setClientes([]);
+      return;
+    }
+    dbGet("clientes", `&empresa_id=eq.${empId}&order=nombre.asc`)
+      .then(d => setClientes(Array.isArray(d) ? d : []));
+  }, [empId]);
 
   useEffect(() => {
     const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -318,7 +327,7 @@ export function BuscadorCliente({ value, onChange, onSelect, empId }) {
     : clientes.slice(0, 8);
 
   const agregar = async () => {
-    if (!newNombre.trim()) return;
+    if (!empId || !newNombre.trim()) return;
     setSaving(true);
     const r = await dbIns("clientes", { nombre: newNombre, tipo: "empresa", empresa_id: empId });
     if (!r.error) {
@@ -570,8 +579,9 @@ export function BtnAccion({ label, color = 'primary', size = 'sm', onClick, disa
 }
 
 // --- Botones Compartir ---
-export function BotonesCompartir({ numero, total, tipo }) {
-  const msg = `Tz'unun AutoRentas - ${tipo} ${numero} por Q ${fmt(total)}. Mas informacion: 502-31221538`;
+export function BotonesCompartir({ numero, total, tipo, empresaNombre, empresaTelefono }) {
+  const contacto = empresaTelefono ? ` Mas informacion: ${empresaTelefono}` : "";
+  const msg = `${empresaNombre || "Documento"} - ${tipo} ${numero} por Q ${fmt(total)}.${contacto}`;
   return (
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
       <button

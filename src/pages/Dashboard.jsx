@@ -577,13 +577,19 @@ function GraficoIngresos({ data }) {
   );
 }
 // ─── Centro de control principal ───────────────────────────────────
-export default function PageDashboard({ empId }) {
+export default function PageDashboard({ empId, empresaNombre = "" }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState(new Date());
 
   const load = async () => {
+    if (!empId) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setData(null);
     const d = await loadDashboardData(empId);
     setData(d);
     setLastUpdate(new Date());
@@ -642,7 +648,7 @@ export default function PageDashboard({ empId }) {
               Centro de Control
             </div>
             <div style={{ fontSize: 11, color: T.acc, marginTop: 2 }}>
-              Tz'unun AutoRentas · {new Date().toLocaleDateString('es-GT', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}
+              {empresaNombre} · {new Date().toLocaleDateString('es-GT', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}
             </div>
           </div>
           <button onClick={load} style={{
@@ -765,7 +771,7 @@ export default function PageDashboard({ empId }) {
 
       {/* Footer */}
       <div style={{ fontSize: 10, color: T.mut, textAlign: 'center', padding: '16px 0' }}>
-        Tz'unun AutoRentas — Centro de Control Operativo
+        {empresaNombre} — Centro de Control Operativo
       </div>
     </div>
   );

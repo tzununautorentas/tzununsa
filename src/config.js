@@ -1,5 +1,6 @@
 // --- SUPABASE ---
 import { initAuth, getAccessToken, refreshSession, signIn, logout, getUserId, resetPasswordForEmail, updatePassword, hasRecoverySession, procesarEnlaceRecuperacion, onAuth } from "./services/session.js";
+import { aplicarEmpresaActiva } from "./services/empresaScope.js";
 
 export const SB = import.meta.env.VITE_SB_URL;
 export const SK = import.meta.env.VITE_SB_KEY;
@@ -14,9 +15,10 @@ initAuth(SB, SK);
 // Sin sesión: solo apikey (sin Bearer con anon key). 401 con token → refresh UNA vez → retry; si falla el refresh, logout.
 export async function apiFetch(path, opts = {}) {
   const { extraHeaders, ...rest } = opts;
-  const url = /:\/\//.test(path)
+  const rawUrl = /:\/\//.test(path)
     ? path
     : `${SB}/rest/v1${path.startsWith("/") ? path : "/" + path}`;
+  const { url, options } = aplicarEmpresaActiva(rawUrl, rest);
   const token = await getAccessToken();
   const headers = {
     apikey: SK,
@@ -25,7 +27,7 @@ export async function apiFetch(path, opts = {}) {
     ...(rest.headers || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const exec = () => fetch(url, { ...rest, headers });
+  const exec = () => fetch(url, { ...options, headers });
   let r = await exec();
   if (r.status === 401 && token) {
     const rf = await refreshSession();
@@ -246,29 +248,55 @@ export function filtroEmpresa(empId) {
   return empId ? `empresa_id=eq.${empId}` : "";
 }
 
-// Resolución de empresas autorizadas del usuario autenticado (FASE 3.5).
-// Replica el contrato de authz.empresas_autorizadas() mediante REST autenticado:
-//   auth_id (JWT) -> usuarios_sistema.id -> usuario_empresas (activo=true) -> empresas.
-// La RPC authz no está expuesta por PostgREST (solo public/graphql_public), por eso
-// se resuelve desde las relaciones existentes. FASE 3.6 endurecerá con RLS.
+// Resolución de empresas autorizadas del usuario autenticado. Superadministradores
+// consultan la lista administrativa permitida por RLS; los demás solo sus vínculos.
 export async function getEmpresasAutorizadas() {
-  try {
-    const authId = getUserId();
-    if (!authId) return [];
-    const usr = await apiFetch(`/usuarios_sistema?select=id&auth_id=eq.${authId}&limit=1`);
-    const us = usr.ok ? await usr.json() : [];
-    const usuario = Array.isArray(us) && us.length ? us[0] : null;
-    if (!usuario?.id) return [];
-    const rels = await apiFetch(`/usuario_empresas?select=empresa_id&usuario_id=eq.${usuario.id}&activo=eq.true`);
-    if (!rels.ok) return [];
-    const rj = await rels.json();
-    const ids = Array.isArray(rj) ? rj.map(r => r.empresa_id).filter(Boolean) : [];
-    if (ids.length === 0) return [];
-    const ent = await apiFetch(`/empresas?select=id,nombre&id=in.(${ids.map(encodeURIComponent).join(",")})`);
-    if (!ent.ok) return [];
-    const ej = await ent.json();
-    return Array.isArray(ej) ? ej : [];
-  } catch { return []; }
+  const authId = getUserId();
+  if (!authId) return [];
+  const perfiles = await api(`/usuarios_sistema?select=id,activo&auth_id=eq.${encodeURIComponent(authId)}&activo=eq.true`);
+  const idsPerfil = Array.isArray(perfiles) ? perfiles.map(p => p.id).filter(Boolean) : [];
+  if (idsPerfil.length === 0) return [];
+
+  if (await getEsSuperAdminUI()) {
+    const empresas = await api("/empresas?select=id,nombre&order=nombre.asc");
+    return Array.isArray(empresas) ? empresas : [];
+  }
+
+  const vinculos = await api(`/usuario_empresas?select=empresa_id&usuario_id=in.(${idsPerfil.map(encodeURIComponent).join(",")})&activo=eq.true`);
+  const idsEmpresa = Array.isArray(vinculos)
+    ? Array.from(new Set(vinculos.map(v => v.empresa_id).filter(Boolean)))
+    : [];
+  if (idsEmpresa.length === 0) return [];
+  const empresas = await api(`/empresas?select=id,nombre&id=in.(${idsEmpresa.map(encodeURIComponent).join(",")})`);
+  return Array.isArray(empresas) ? empresas : [];
+}
+
+// Permisos booleanos del rol vinculado a la empresa activa. La autorización de
+// datos sigue correspondiendo a RLS; esta función alimenta menú y rutas.
+export async function getPermisosEnEmpresa(empId) {
+  if (!empId) throw new Error("Se requiere una empresa activa para resolver permisos.");
+  const authId = getUserId();
+  if (!authId) throw new Error("No hay una sesión autenticada para resolver permisos.");
+  const perfiles = await api(`/usuarios_sistema?select=id,activo&auth_id=eq.${encodeURIComponent(authId)}&activo=eq.true`);
+  const idsPerfil = Array.isArray(perfiles) ? perfiles.map(p => p.id).filter(Boolean) : [];
+  if (idsPerfil.length === 0) {
+    return await getEsSuperAdminUI() ? { todo: true } : {};
+  }
+
+  const vinculos = await api(`/usuario_empresas?select=usuario_id,rol_id&usuario_id=in.(${idsPerfil.map(encodeURIComponent).join(",")})&empresa_id=eq.${encodeURIComponent(empId)}&activo=eq.true`);
+  if (!Array.isArray(vinculos) || vinculos.length === 0) {
+    return await getEsSuperAdminUI() ? { todo: true } : {};
+  }
+  const rolesUnicos = Array.from(new Set(vinculos.map(v => v.rol_id).filter(Boolean)));
+  if (rolesUnicos.length !== 1) {
+    throw new Error("El usuario tiene más de un rol activo para la empresa seleccionada.");
+  }
+  const roles = await api(`/roles?select=nombre,permisos&id=eq.${encodeURIComponent(rolesUnicos[0])}&limit=1`);
+  if (!Array.isArray(roles) || !roles[0]) {
+    throw new Error("No se encontró el rol activo de la empresa seleccionada.");
+  }
+  const permisos = roles[0].permisos;
+  return permisos && typeof permisos === "object" && !Array.isArray(permisos) ? permisos : {};
 }
 
 // Rol del usuario autenticado EN UNA empresa (FASE 3.7b, solo UI).
@@ -438,26 +466,6 @@ export const TIPOS_SERVICIO = [
   'Traslado / viaje',
   'Otro',
 ];
-
-// --- CATALOGO DE VEHICULOS ---
-export const CATALOGO = [
-  { id:"c1", nombre:"Hyundai Verna (Sedan)",    tipo:"Sedan",    dia:300,  sem:275,  mes:250,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c2", nombre:"Toyota RAV4 Hibrida",      tipo:"SUV",      dia:600,  sem:575,  mes:550,  cap:5,  aire:true, trans:"Automática" },
-  { id:"c3", nombre:"Suzuki XL7 3 filas",       tipo:"SUV",      dia:550,  sem:500,  mes:450,  cap:7,  aire:true, trans:"Automática" },
-  { id:"c4", nombre:"Suzuki Jimny 4x4",         tipo:"SUV",      dia:550,  sem:500,  mes:450,  cap:4,  aire:true, trans:"Manual" },
-  { id:"c5", nombre:"Mitsubishi L200 4x4",      tipo:"Pickup",   dia:550,  sem:500,  mes:450,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c6", nombre:"Mahindra Pickup 4x4",      tipo:"Pickup",   dia:550,  sem:500,  mes:450,  cap:5,  aire:true, trans:"Manual" },
-  { id:"c7", nombre:"Nissan Urvan 16p",         tipo:"Microbus", dia:750,  sem:700,  mes:650,  cap:16, aire:true, trans:"Manual" },
-  { id:"c8", nombre:"Bus tipo County",          tipo:"Bus",      dia:1000, sem:950,  mes:900,  cap:30, aire:true, trans:"Manual" },
-  { id:"c9", nombre:"Bus Pullman",              tipo:"Bus",      dia:2000, sem:2000, mes:2000, cap:45, aire:true, trans:"Automática" },
-];
-
-export const tarifaVeh = (v, dias) => {
-  if (!v) return 0;
-  if (dias >= 30) return v.mes;
-  if (dias >= 8)  return v.sem;
-  return v.dia;
-};
 
 // --- RUTAS (Guatemala) ---
 export const RUTAS = [

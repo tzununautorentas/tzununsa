@@ -8,7 +8,13 @@ export function useNotificaciones(empId) {
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
+    if (!empId) {
+      setAlerts([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setAlerts([]);
     const alertas = [];
     const hoy    = new Date();
     const en3    = new Date(); en3.setDate(hoy.getDate() + 3);

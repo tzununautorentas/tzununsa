@@ -10,6 +10,7 @@ const api = async (path, opts = {}) => {
 };
 
 export async function loadDashboardData(empId) {
+  if (!empId) return null;
   const fe = filtroEmpresa(empId);
   const q = (base) => {
     if (!fe) return base;

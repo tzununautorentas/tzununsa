@@ -6,7 +6,7 @@ import { usePaginacion } from '../hooks/usePaginacion.js';
 const TIPOS = ["Traslado","Renta diaria","Renta semanal","Renta mensual","Tour","Servicio especial","Aeropuerto","Otro"];
 const EF = { codigo:"", nombre:"", tipo:"Traslado", descripcion:"", precio_base:0, precio_dia:0, precio_sem:0, precio_mes:0, activo:true, notas:"" };
 
-export default function PageCatalogo({ showToast, empId }) {
+export default function PageCatalogo({ showToast, empId, empresaNombre }) {
   const [vista,    setVista]    = useState("lista");
   const [editItem, setEditItem] = useState(null);
   const [saving,   setSaving]   = useState(false);
@@ -27,6 +27,7 @@ export default function PageCatalogo({ showToast, empId }) {
     columns: ['nombre', 'codigo', 'tipo', 'descripcion', 'notas'],
     order: 'codigo.asc,nombre.asc',
     empresaId: empId,
+    onError: error => showToast("No se pudo cargar la información de la empresa activa: " + (error && error.message ? error.message : String(error)), "err"),
   });
 
   const abrirEditar = s => {
@@ -117,7 +118,7 @@ export default function PageCatalogo({ showToast, empId }) {
 
   return (
     <div>
-      {exportar && <ModalExportar titulo="Catalogo de Servicios" datos={pag.data} campos={[
+      {exportar && <ModalExportar titulo="Catalogo de Servicios" empresaNombre={empresaNombre} datos={pag.data} campos={[
         {label:"Codigo",key:"codigo"},{label:"Nombre",key:"nombre"},{label:"Tipo",key:"tipo"},
         {label:"Precio Base",key:"precio_base"},{label:"Precio Dia",key:"precio_dia"},
         {label:"Precio Sem.",key:"precio_sem"},{label:"Precio Mes.",key:"precio_mes"}

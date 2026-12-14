@@ -4,14 +4,6 @@
 const OSRM_BASE = "https://router.project-osrm.org/route/v1/driving";
 const NOMINATIM_BASE = "https://nominatim.openstreetmap.org/search";
 
-// Ubicación predefinida de la empresa
-export const MI_UBICACION = {
-  nombre: "Tz'unun AutoRentas",
-  direccion: "2da. Av. 0-68 Apto. A, Col. Bran, Zona 3, Guatemala",
-  lat: 14.6328,
-  lng: -90.5069,
-};
-
 // Geocodificación usando Nominatim (OpenStreetMap)
 // Busca direcciones, lugares, hoteles, etc. y devuelve coordenadas
 let ultimaGeo = 0;
