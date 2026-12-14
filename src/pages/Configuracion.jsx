@@ -518,6 +518,7 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const maxLogoBytes = 1.5 * 1024 * 1024;
 
   const cargar = async () => {
     const { data, error } = await rpc("api_lista_empresas");
@@ -528,6 +529,34 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
 
   const sf = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
+  const subirLogo = e => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!["image/png", "image/jpeg"].includes(file.type)) {
+      setError("El logo debe ser un archivo PNG o JPG.");
+      input.value = "";
+      return;
+    }
+    if (file.size > maxLogoBytes) {
+      setError("El logo no puede superar 1.5 MB.");
+      input.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = ev => {
+      if (typeof ev.target?.result !== "string") {
+        setError("No se pudo leer el archivo del logo.");
+        return;
+      }
+      sf("logo_url", ev.target.result);
+      setError("");
+    };
+    reader.onerror = () => setError("No se pudo leer el archivo del logo.");
+    reader.readAsDataURL(file);
+    input.value = "";
+  };
+
   const crear = async () => {
     setError("");
     if (!form.nombre.trim()) { setError("El nombre de la empresa es obligatorio."); return; }
@@ -536,9 +565,11 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
       p_datos: {
         nombre: form.nombre.trim(),
         nit: form.nit.trim() || null,
+        direccion: form.direccion.trim() || null,
         telefono: form.telefono.trim() || null,
         email: form.email.trim() || null,
         eslogan: form.eslogan.trim() || null,
+        logo_url: form.logo_url || null,
       },
       p_admin_email: form.admin_email.trim() || null,
     });
@@ -554,7 +585,7 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
     <div style={{ maxWidth: 720, display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ fontSize: 13, fontWeight: 700 }}>Empresas ({empresas.length})</div>
-        {!form && <button onClick={() => { setError(""); setForm({ nombre: "", nit: "", telefono: "", email: "", eslogan: "", admin_email: "" }); }} style={{ ...S.btn("primary"), fontSize: 11 }}>+ Nueva empresa</button>}
+        {!form && <button onClick={() => { setError(""); setForm({ nombre: "", nit: "", direccion: "", telefono: "", email: "", eslogan: "", logo_url: "", admin_email: "" }); }} style={{ ...S.btn("primary"), fontSize: 11 }}>+ Nueva empresa</button>}
       </div>
 
       {form && (
@@ -565,8 +596,29 @@ function PanelEmpresasAdmin({ showToast, onChangeEmpresa, notifyEmpresasCambiaro
             <Fld label="NIT"><input style={S.inp} value={form.nit} onChange={e => sf("nit", e.target.value)} placeholder="NIT" /></Fld>
             <Fld label="TELÉFONO"><input style={S.inp} value={form.telefono} onChange={e => sf("telefono", e.target.value)} placeholder="+502 0000-0000" /></Fld>
             <Fld label="EMAIL"><input style={S.inp} value={form.email} onChange={e => sf("email", e.target.value)} placeholder="empresa@dominio.com" /></Fld>
+            <Fld label="DIRECCIÓN"><input style={S.inp} value={form.direccion} onChange={e => sf("direccion", e.target.value)} placeholder="Dirección fiscal o comercial" /></Fld>
             <Fld label="ESLOGAN"><input style={S.inp} value={form.eslogan} onChange={e => sf("eslogan", e.target.value)} placeholder="Movilidad corporativa" /></Fld>
             <Fld label="ADMIN (CORREO, OPCIONAL)"><input style={S.inp} value={form.admin_email} onChange={e => sf("admin_email", e.target.value)} placeholder="admin@dominio.com" /></Fld>
+          </div>
+          <div style={{ marginTop: 12, padding: 12, border: `1px solid ${T.bord}`, borderRadius: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: T.acc, marginBottom: 8 }}>LOGO (PNG O JPG, MÁX. 1.5 MB)</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              {form.logo_url ? (
+                <img src={form.logo_url} alt="Vista previa del logo" style={{ width: 72, height: 72, objectFit: "contain", borderRadius: 8, background: T.surf }} />
+              ) : (
+                <div style={{ width: 72, height: 72, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8, background: T.accDim, color: T.acc, fontSize: 24, fontWeight: 800 }}>
+                  {(form.nombre || "E").trim().charAt(0).toUpperCase()}
+                </div>
+              )}
+              <label style={{ ...S.btn("primary"), fontSize: 11, cursor: "pointer" }}>
+                {form.logo_url ? "Cambiar logo" : "Subir logo"}
+                <input type="file" accept="image/png,image/jpeg" style={{ display: "none" }} onChange={subirLogo} />
+              </label>
+              {form.logo_url && (
+                <button type="button" onClick={() => { sf("logo_url", ""); setError(""); }}
+                  style={{ ...S.btn("ghost"), fontSize: 11 }}>Quitar logo</button>
+              )}
+            </div>
           </div>
           {error && <div style={{ fontSize: 11, color: T.red, marginTop: 10 }}>{error}</div>}
           <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
