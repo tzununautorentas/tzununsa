@@ -248,29 +248,55 @@ export function filtroEmpresa(empId) {
   return empId ? `empresa_id=eq.${empId}` : "";
 }
 
-// Resolución de empresas autorizadas del usuario autenticado (FASE 3.5).
-// Replica el contrato de authz.empresas_autorizadas() mediante REST autenticado:
-//   auth_id (JWT) -> usuarios_sistema.id -> usuario_empresas (activo=true) -> empresas.
-// La RPC authz no está expuesta por PostgREST (solo public/graphql_public), por eso
-// se resuelve desde las relaciones existentes. FASE 3.6 endurecerá con RLS.
+// Resolución de empresas autorizadas del usuario autenticado. Superadministradores
+// consultan la lista administrativa permitida por RLS; los demás solo sus vínculos.
 export async function getEmpresasAutorizadas() {
-  try {
-    const authId = getUserId();
-    if (!authId) return [];
-    const usr = await apiFetch(`/usuarios_sistema?select=id&auth_id=eq.${authId}&limit=1`);
-    const us = usr.ok ? await usr.json() : [];
-    const usuario = Array.isArray(us) && us.length ? us[0] : null;
-    if (!usuario?.id) return [];
-    const rels = await apiFetch(`/usuario_empresas?select=empresa_id&usuario_id=eq.${usuario.id}&activo=eq.true`);
-    if (!rels.ok) return [];
-    const rj = await rels.json();
-    const ids = Array.isArray(rj) ? rj.map(r => r.empresa_id).filter(Boolean) : [];
-    if (ids.length === 0) return [];
-    const ent = await apiFetch(`/empresas?select=id,nombre&id=in.(${ids.map(encodeURIComponent).join(",")})`);
-    if (!ent.ok) return [];
-    const ej = await ent.json();
-    return Array.isArray(ej) ? ej : [];
-  } catch { return []; }
+  const authId = getUserId();
+  if (!authId) return [];
+  const perfiles = await api(`/usuarios_sistema?select=id,activo&auth_id=eq.${encodeURIComponent(authId)}&activo=eq.true`);
+  const idsPerfil = Array.isArray(perfiles) ? perfiles.map(p => p.id).filter(Boolean) : [];
+  if (idsPerfil.length === 0) return [];
+
+  if (await getEsSuperAdminUI()) {
+    const empresas = await api("/empresas?select=id,nombre&order=nombre.asc");
+    return Array.isArray(empresas) ? empresas : [];
+  }
+
+  const vinculos = await api(`/usuario_empresas?select=empresa_id&usuario_id=in.(${idsPerfil.map(encodeURIComponent).join(",")})&activo=eq.true`);
+  const idsEmpresa = Array.isArray(vinculos)
+    ? Array.from(new Set(vinculos.map(v => v.empresa_id).filter(Boolean)))
+    : [];
+  if (idsEmpresa.length === 0) return [];
+  const empresas = await api(`/empresas?select=id,nombre&id=in.(${idsEmpresa.map(encodeURIComponent).join(",")})`);
+  return Array.isArray(empresas) ? empresas : [];
+}
+
+// Permisos booleanos del rol vinculado a la empresa activa. La autorización de
+// datos sigue correspondiendo a RLS; esta función alimenta menú y rutas.
+export async function getPermisosEnEmpresa(empId) {
+  if (!empId) throw new Error("Se requiere una empresa activa para resolver permisos.");
+  const authId = getUserId();
+  if (!authId) throw new Error("No hay una sesión autenticada para resolver permisos.");
+  const perfiles = await api(`/usuarios_sistema?select=id,activo&auth_id=eq.${encodeURIComponent(authId)}&activo=eq.true`);
+  const idsPerfil = Array.isArray(perfiles) ? perfiles.map(p => p.id).filter(Boolean) : [];
+  if (idsPerfil.length === 0) {
+    return await getEsSuperAdminUI() ? { todo: true } : {};
+  }
+
+  const vinculos = await api(`/usuario_empresas?select=usuario_id,rol_id&usuario_id=in.(${idsPerfil.map(encodeURIComponent).join(",")})&empresa_id=eq.${encodeURIComponent(empId)}&activo=eq.true`);
+  if (!Array.isArray(vinculos) || vinculos.length === 0) {
+    return await getEsSuperAdminUI() ? { todo: true } : {};
+  }
+  const rolesUnicos = Array.from(new Set(vinculos.map(v => v.rol_id).filter(Boolean)));
+  if (rolesUnicos.length !== 1) {
+    throw new Error("El usuario tiene más de un rol activo para la empresa seleccionada.");
+  }
+  const roles = await api(`/roles?select=nombre,permisos&id=eq.${encodeURIComponent(rolesUnicos[0])}&limit=1`);
+  if (!Array.isArray(roles) || !roles[0]) {
+    throw new Error("No se encontró el rol activo de la empresa seleccionada.");
+  }
+  const permisos = roles[0].permisos;
+  return permisos && typeof permisos === "object" && !Array.isArray(permisos) ? permisos : {};
 }
 
 // Rol del usuario autenticado EN UNA empresa (FASE 3.7b, solo UI).

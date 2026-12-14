@@ -743,16 +743,23 @@ function PanelRoles({ showToast }) {
 function PanelImpuestos({ empId, showToast }) {
   const [iva, setIva] = useState(5);
   const [exch, setExch] = useState(7.70);
+  const [exchEur, setExchEur] = useState("");
   useEffect(() => {
-    dbGet("empresas", `&select=id&id=eq.${empId}`).then(d => {
+    dbGet("empresas", `&select=id,tasa_iva,tasa_cambio,tasa_eur&id=eq.${empId}`).then(d => {
       if (d?.[0]) {
         if (d[0].tasa_iva) setIva(d[0].tasa_iva);
         if (d[0].tasa_cambio) setExch(d[0].tasa_cambio);
+        setExchEur(d[0].tasa_eur !== null && d[0].tasa_eur !== undefined ? String(d[0].tasa_eur) : "");
       }
     });
   }, [empId]);
   const guardar = async () => {
-    await dbUpd("empresas", empId, { tasa_iva: iva, tasa_cambio: exch });
+    const eur = Number(exchEur);
+    if (!Number.isFinite(eur) || eur <= 0) {
+      showToast("La tasa EUR debe ser mayor que cero", "err");
+      return;
+    }
+    await dbUpd("empresas", empId, { tasa_iva: iva, tasa_cambio: exch, tasa_eur: eur });
     showToast("Configuración fiscal guardada");
   };
   return (
@@ -766,6 +773,9 @@ function PanelImpuestos({ empId, showToast }) {
           <span style={{ color: T.sub }}>1 USD =</span>
           <span style={{ fontWeight: 800, color: T.acc }}>Q {fmt(exch)}</span>
         </div>
+        <label style={{ ...S.lbl, marginTop: 12 }}>GTQ por 1 EUR</label>
+        <input style={{ ...S.inp, fontSize: 20, fontWeight: 700, color: T.acc }}
+          type="number" step="0.01" value={exchEur} onChange={e => setExchEur(e.target.value)} placeholder="Sin tasa configurada" />
       </div>
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Régimen Fiscal (IVA)</div>

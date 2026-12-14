@@ -613,7 +613,7 @@ function makePDFData(r) {
     comision_bancaria: parseFloat(r.comision_bancaria) || 0,
     comision_bancaria_usd: parseFloat(r.comision_bancaria_usd) || 0,
     moneda_comision: r.moneda_comision || "USD",
-    exch_eur: parseFloat(r.exch_eur) || 8.50,
+    exch_eur: parseFloat(r.exch_eur) || null,
     moneda_cotizacion: r.moneda_cotizacion || "GTQ",
     exch: parseFloat(r.tasa_cambio) || 7.70,
     cuentas_pago: r.cuentas_pago || [],
@@ -639,7 +639,7 @@ const EMPTY_F = {
   fecha_emision: today(), fecha_vence: "", estado: "borrador", notas: "", condiciones: "",
   fecha_inicio: "", fecha_fin: "", origen: "", destino: "", ruta: "",
   observaciones_ruta: "", version: 1, carta_poder: false, carta_poder_costo: 0,
-  comision_bancaria: 0, comision_bancaria_usd: 0, moneda_comision: "USD", exch_eur: 8.50,
+  comision_bancaria: 0, comision_bancaria_usd: 0, moneda_comision: "USD", exch_eur: null,
   moneda_cotizacion: "GTQ", cuentas_pago: [],
 };
 
@@ -679,7 +679,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
       comision_bancaria: parseFloat(initial.comision_bancaria) || 0,
       comision_bancaria_usd: parseFloat(initial.comision_bancaria_usd) || 0,
       moneda_comision: initial.moneda_comision || "USD",
-      exch_eur: parseFloat(initial.exch_eur) || 8.50,
+      exch_eur: parseFloat(initial.exch_eur) || null,
       moneda_cotizacion: initial.moneda_cotizacion || "GTQ",
       cuentas_pago: (() => {
         try {
@@ -734,11 +734,11 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
   }, [empId]);
 
   useEffect(() => {
-    if (!empId || initial) return;
+    if (!empId) return;
     let cancel = false;
     setConfigEmpresaCargada(false);
     const params = new URLSearchParams({
-      select: "tasa_iva,tasa_cambio,moneda_def,pago_def,termino_pago_def",
+      select: "tasa_iva,tasa_cambio,tasa_eur,moneda_def,pago_def,termino_pago_def",
       id: `eq.${empId}`,
     });
     api(`/empresas?${params.toString()}`)
@@ -759,8 +759,13 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
           && settings.tasa_cambio !== ""
           && Number.isFinite(Number(settings.tasa_cambio))
           && Number(settings.tasa_cambio) > 0;
-        if (!ivaValido || !cambioValido) {
-          throw new Error("Configura la tasa de IVA y la tasa de cambio de esta empresa antes de crear cotizaciones.");
+        const eurValido = settings.tasa_eur !== null
+          && settings.tasa_eur !== undefined
+          && settings.tasa_eur !== ""
+          && Number.isFinite(Number(settings.tasa_eur))
+          && Number(settings.tasa_eur) > 0;
+        if (!ivaValido || !cambioValido || !eurValido) {
+          throw new Error("Configura la tasa de IVA, USD y EUR de esta empresa antes de crear cotizaciones.");
         }
         const numberOr = (value, fallback) =>
           value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
@@ -770,6 +775,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
           ...prev,
           iva_pct: prev.iva_pct === EMPTY_F.iva_pct ? numberOr(settings.tasa_iva, prev.iva_pct) : prev.iva_pct,
           exch: prev.exch === EMPTY_F.exch ? numberOr(settings.tasa_cambio, prev.exch) : prev.exch,
+          exch_eur: numberOr(settings.tasa_eur, null),
           moneda_cotizacion: prev.moneda_cotizacion === EMPTY_F.moneda_cotizacion
             ? settings.moneda_def || prev.moneda_cotizacion
             : prev.moneda_cotizacion,
@@ -846,7 +852,10 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
   const sub_peajes = f.incl_peajes ? (parseFloat(f.peajes) || 0) : 0;
   const sub_extras = parseFloat(f.extras) || 0;
   const sub_cp = f.carta_poder ? (parseFloat(f.carta_poder_costo) || 0) : 0;
-  const monedaRate = f.moneda_comision === "EUR" ? (parseFloat(f.exch_eur) || 8.50) : (parseFloat(f.exch) || 7.70);
+  const monedaRate = f.moneda_comision === "EUR"
+    ? (Number.isFinite(parseFloat(f.exch_eur)) && parseFloat(f.exch_eur) > 0 ? parseFloat(f.exch_eur) : null)
+    : (parseFloat(f.exch) || null);
+  const tasaValidaParaGuardar = f.moneda_comision !== "EUR" || monedaRate !== null;
   const comisionBancariaUSD = parseFloat(f.comision_bancaria_usd) || 0;
   const sub_comision = comisionBancariaUSD * monedaRate;
   const sub = sub_veh + sub_piloto + sub_hos + sub_ali + sub_comb + sub_peajes + sub_extras + sub_cp + sub_comision;
@@ -858,6 +867,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
   const guardar = async (estado) => {
     if (!f.cliente_nombre.trim()) { showToast("Ingresa el nombre del cliente", "err"); return; }
     if (!empId) { showToast("No se puede guardar la cotización porque la empresa activa todavía no está disponible. Espera unos segundos y vuelve a intentarlo", "err"); return; }
+    if (!tasaValidaParaGuardar) { showToast("No existe una tasa EUR válida para esta empresa. Configura tasa_eur antes de continuar.", "err"); return; }
     if (!initial && !configEmpresaCargada) {
       showToast("Espera a que se cargue la configuración fiscal y comercial de la empresa activa.", "err");
       return;
@@ -892,7 +902,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
       comision_bancaria: sub_comision,
       comision_bancaria_usd: comisionBancariaUSD,
       moneda_comision: f.moneda_comision || "USD",
-      exch_eur: parseFloat(f.exch_eur) || 8.50,
+      exch_eur: f.moneda_comision === "EUR" ? parseFloat(f.exch_eur) : null,
       itinerario: f.itinerario || "",
       cuentas_pago: Array.isArray(f.cuentas_pago) ? JSON.stringify(f.cuentas_pago.map(String)) : '[]',
         servicios_incluidos: JSON.stringify(serviciosIncluidos),
@@ -937,7 +947,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
           comision_bancaria: sub_comision,
           comision_bancaria_usd: comisionBancariaUSD,
           moneda_comision: f.moneda_comision || "USD",
-          exch_eur: parseFloat(f.exch_eur) || 8.50,
+          exch_eur: f.moneda_comision === "EUR" ? parseFloat(f.exch_eur) : null,
           moneda_cotizacion: f.moneda_cotizacion || "GTQ",
           itinerario: f.itinerario || "",
           cuentas_pago: Array.isArray(f.cuentas_pago) ? JSON.stringify(f.cuentas_pago.map(String)) : '[]',
@@ -1117,7 +1127,7 @@ function FormCotizacion({ initial, empId, empresaNombre, clientes, onSave, onCan
                   <input style={{ ...S.inp, width: 120 }} type="number" step="0.01" value={f.comision_bancaria_usd} onChange={e => sf("comision_bancaria_usd", e.target.value)} placeholder={`${f.moneda_comision || "USD"}`} />
                   <div style={{ display: "flex", gap: 8, flex: 1 }}>
                     <Fld label="TASA USD"><input style={S.inp} type="number" step="0.01" value={f.exch} onChange={e => sf("exch", e.target.value)} /></Fld>
-                    <Fld label="TASA EUR"><input style={S.inp} type="number" step="0.01" value={f.exch_eur} onChange={e => sf("exch_eur", e.target.value)} /></Fld>
+                    <Fld label="TASA EUR"><input style={S.inp} type="number" step="0.01" value={f.exch_eur ?? ""} readOnly /></Fld>
                   </div>
                   <span style={{ fontSize: 12, color: T.acc, fontWeight: 600, whiteSpace: "nowrap" }}>= Q {fmt(sub_comision)}</span>
                 </div>

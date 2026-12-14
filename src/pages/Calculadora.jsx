@@ -85,7 +85,7 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
     (async () => {
       const [vehiculosResult, empresaResult] = await Promise.allSettled([
         dbGet("vehiculos", `&empresa_id=eq.${empId}&select=marca,modelo,tarifa_dia,tarifa_semana,tarifa_mes,capacidad,transmision,aire_acondicionado,combustible,capacidad_equipaje,traccion,foto_url&estado=eq.disponible&limit=100`),
-        dbGet("empresas", `&select=tasa_iva,tasa_cambio,pago_def&id=eq.${empId}`),
+        dbGet("empresas", `&select=tasa_iva,tasa_cambio,tasa_eur,pago_def&id=eq.${empId}`),
       ]);
       if (cancel) return;
       if (vehiculosResult.status === "fulfilled") {
@@ -109,11 +109,12 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
           : fallback;
       const tasaIva = numberOr(settings.tasa_iva, 5);
       const tasaCambio = numberOr(settings.tasa_cambio, 7.70);
+      const tasaEur = numberOr(settings.tasa_eur, null);
       const metodoPago = settings.pago_def || "efectivo";
       setIva(tasaIva);
       setExch(tasaCambio);
       setPago(metodoPago);
-      setTf(prev => ({ ...prev, iva: tasaIva, exch: tasaCambio, pago: metodoPago }));
+      setTf(prev => ({ ...prev, iva: tasaIva, exch: tasaCambio, exch_eur: tasaEur, pago: metodoPago }));
     })();
     return () => { cancel = true; };
   }, [empId]);
@@ -129,7 +130,7 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
     origen: "", destino: "", observaciones_ruta: "",
     carta_poder: false, carta_poder_costo: 0,
     comision_bancaria_usd: 0, moneda_comision: "USD",
-    exch_eur: 8.50,
+    exch_eur: null,
     itinerario: { vehiculos: [] },
     descripcion_servicio: "",
   });
@@ -192,7 +193,9 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
   const sub2    = diasCalc * rate2;
   const totalPartidas = partidasRenta.reduce((s, i) => s + ((parseInt(i.cantidad) || 0) * (parseFloat(i.precio) || 0)), 0);
   const cpCostRenta = tf.carta_poder ? (parseFloat(tf.carta_poder_costo) || 0) : 0;
-  const monedaRateRenta = tf.moneda_comision === "EUR" ? (parseFloat(tf.exch_eur) || 8.50) : (parseFloat(exch) || 7.70);
+  const monedaRateRenta = tf.moneda_comision === "EUR"
+    ? (parseFloat(tf.exch_eur) > 0 ? parseFloat(tf.exch_eur) : null)
+    : (parseFloat(exch) > 0 ? parseFloat(exch) : null);
   const comisionBancariaRenta = (parseFloat(tf.comision_bancaria_usd) || 0) * monedaRateRenta;
   const extrasTotal = (inclPiloto ? diasCalc * (costoPiloto || 0) : 0) + (inclHospedaje ? diasCalc * (costoHospedaje || 0) : 0) + (inclAlimentacion ? diasCalc * (costoAlimentacion || 0) : 0) + (parseFloat(variosRenta) || 0) + cpCostRenta + comisionBancariaRenta;
   const subTotalRenta   = sub + sub2 + extrasTotal + totalPartidas;
@@ -215,7 +218,9 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
   const aT   = d2 * (parseFloat(tf.ali) || 0);
   const misc = parseFloat(tf.varios) || 0;
   const cpCost = tf.carta_poder ? (parseFloat(tf.carta_poder_costo) || 0) : 0;
-  const monedaRate = tf.moneda_comision === "EUR" ? (parseFloat(tf.exch_eur) || 8.50) : (parseFloat(tf.exch) || 7.70);
+  const monedaRate = tf.moneda_comision === "EUR"
+    ? (parseFloat(tf.exch_eur) > 0 ? parseFloat(tf.exch_eur) : null)
+    : (parseFloat(tf.exch) > 0 ? parseFloat(tf.exch) : null);
   const comisionBancaria = (parseFloat(tf.comision_bancaria_usd) || 0) * monedaRate;
   const tsub = vT + pT + hT + aT + fuel + misc + cpCost + comisionBancaria;
   const tiva = tsub * (parseFloat(tf.iva) || 0) / 100;
@@ -227,6 +232,10 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
     const cn = tab === "renta" ? cli : tf.cliente;
     if (!cn.trim()) { showToast("Ingresa el nombre del cliente", "err"); return; }
     if (!empId) { showToast("No se puede guardar la cotización porque la empresa activa todavía no está disponible. Espera unos segundos y vuelve a intentarlo", "err"); return; }
+    if (tf.moneda_comision === "EUR" && (!monedaRate || !Number.isFinite(monedaRate))) {
+      showToast("No existe una tasa EUR válida para esta empresa.", "err");
+      return;
+    }
     setSaving(true);
     const eId = empId;
     const fi = tab === "renta" ? fechaInicio : tf.fechaInicio;
@@ -271,7 +280,7 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
       tasa_iva: tab === "renta" ? iva : parseFloat(tf.iva) || 5,
       metodo_pago: tab === "renta" ? pago : tf.pago,
       tasa_cambio: tab === "renta" ? exch : parseFloat(tf.exch) || 7.70,
-      exch_eur: parseFloat(tf.exch_eur) || 8.50,
+      exch_eur: tf.moneda_comision === "EUR" && monedaRate ? monedaRate : null,
       subtotal: tab === "renta" ? subTotalRenta : tsub,
       total_iva: tab === "renta" ? ivaAmtRenta : tiva,
       recargo_tarjeta: tab === "renta" ? recTCRenta : ttcr,
@@ -540,8 +549,8 @@ export default function PageCalculadora({ showToast, empId, empresaNombre }) {
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={{ fontSize: 11, color: T.mut, fontWeight: 600 }}>EUR</span>
-                    <input style={{ ...S.inp, flex: 1 }} type="number" step="0.01" value={tf.exch_eur}
-                      onChange={e => stf("exch_eur", e.target.value)} />
+                    <input style={{ ...S.inp, flex: 1 }} type="number" step="0.01" value={tf.exch_eur ?? ""}
+                      readOnly aria-label="Tasa EUR configurada por la empresa" />
                   </div>
                 </div>
               </Fld>

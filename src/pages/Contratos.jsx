@@ -5,7 +5,7 @@
 // Auto-fill desde: Reservas, Cotizaciones, Clientes, Vehículos
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, siguienteNumero } from '../config.js';
 import { Spinner, Empty, Fld, Badge, Paginador, Buscador, generarPDFEditable } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
@@ -293,9 +293,6 @@ const EF = {
   frecuencia: '', tarifacion: '', tipo_carga: '', responsable_entrega: '',
   reserva_id: '', cotizacion_id: '',
 };
-
-// ─── Generador de numero de contrato ─────────────────────────────
-const genNumero = () => 'CONT-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-5);
 
 // ─── Componente Firma Digital (Canvas) ───────────────────────────
 function FirmaDigital({ valor, onChange, label }) {
@@ -846,7 +843,7 @@ const generarPDFContrato = async (contrato, empId, showToast) => {
 // FORMULARIO MULTI-PASO
 // ═══════════════════════════════════════════════════════════════════
 function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToast }) {
-  const [f, setF]           = useState(initial ? { ...EF, ...initial } : { ...EF, numero: genNumero() });
+  const [f, setF]           = useState(initial ? { ...EF, ...initial } : { ...EF, numero: '' });
   const [paso, setPaso]     = useState(1);
   const [saving, setSaving] = useState(false);
   const [vehiculos, setVehiculos] = useState([]);
@@ -930,16 +927,18 @@ function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToa
 
   const guardar = async () => {
     if (!f.cliente_nombre.trim()) { showToast('Nombre del arrendatario requerido', 'err'); return; }
+    if (!empId) { showToast('Selecciona una empresa activa', 'err'); return; }
     setSaving(true);
     // Convierte cadenas vacías en null para campos UUID y fecha
     // Supabase/PostgreSQL no acepta "" en columnas UUID o DATE
     const uuid  = (v) => (v && String(v).trim().length > 8 ? v : null);
     const fecha = (v) => (v && String(v).trim().length >= 8 ? v : null);
     try {
+      const numeroContrato = initial?.id ? (f.numero || null) : await siguienteNumero('contratos', empId);
       const payload = {
         // Campos de texto — se envían tal cual
         empresa_id:           empId,
-        numero:               f.numero               || null,
+        numero:               numeroContrato,
         tipo:                 f.tipo                 || 'renta',
         estado:               f.estado               || 'borrador',
         fecha:                fecha(f.fecha)         || today(),
