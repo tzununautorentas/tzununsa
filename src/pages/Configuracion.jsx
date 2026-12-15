@@ -1,6 +1,8 @@
 ﻿import React, { useState, useEffect } from 'react';
-import { T, S, fmt, dbGet, dbIns, dbUpd, dbDel, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
+import { T, S, fmt, api, dbGet, dbIns, dbUpd, dbDel, invokeFuncion, rpc, getMiRolEnEmpresa, mensajeF3D7 } from '../config.js';
 import { Spinner, Fld } from '../components/shared.jsx';
+import { obtenerSeccionesConfiguracion, puedeEditarConfiguracionEmpresa, subPanelPermitido } from '../services/configuracionPermisos.js';
+import { configuracionTributariaValida, obtenerTasaImpuesto, REGIMENES_TRIBUTARIOS } from '../services/tributacionCore.js';
 
 const SECCIONES = [
   { id: "org",      label: "Organización",     icon: "🏢", sub: [
@@ -43,7 +45,7 @@ const SECCIONES = [
 
 const ORDEN_PROP = { propio: 0, socio: 1, alquilado: 2 };
 
-function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
+function PanelEmpresa({ emp, setEmp, guardarEmp, saving, puedeEditar }) {
   const se = (k, v) => setEmp(p => ({ ...p, [k]: v }));
   const [cuentas, setCuentas] = useState([]);
   useEffect(() => {
@@ -63,7 +65,7 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
     const known = val && bancoOpc.some(o => o.v === val);
     return (
       <Fld label={label}>
-        <select style={S.sel} value={val} onChange={e => se(k, e.target.value)}>
+        <select style={S.sel} value={val} onChange={e => se(k, e.target.value)} disabled={!puedeEditar}>
           <option value="">— Seleccionar cuenta —</option>
           {val && !known && <option value={val}>{val}</option>}
           {bancoOpc.map(o => <option key={o.v} value={o.v}>{o.t}</option>)}
@@ -85,17 +87,17 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Datos de la Empresa</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-          <Fld label="NOMBRE"><input style={S.inp} value={emp.nombre || ""} onChange={e => se("nombre", e.target.value)} placeholder="Nombre legal de la empresa" /></Fld>
+          <Fld label="NOMBRE"><input style={S.inp} value={emp.nombre || ""} onChange={e => se("nombre", e.target.value)} placeholder="Nombre legal de la empresa" disabled={!puedeEditar} /></Fld>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="NIT"><input style={S.inp} value={emp.nit || ""} onChange={e => se("nit", e.target.value)} placeholder="NIT" /></Fld>
-            <Fld label="TELÉFONO"><input style={S.inp} value={emp.telefono || ""} onChange={e => se("telefono", e.target.value)} placeholder="+502 0000-0000" /></Fld>
+            <Fld label="NIT"><input style={S.inp} value={emp.nit || ""} onChange={e => se("nit", e.target.value)} placeholder="NIT" disabled={!puedeEditar} /></Fld>
+            <Fld label="TELÉFONO"><input style={S.inp} value={emp.telefono || ""} onChange={e => se("telefono", e.target.value)} placeholder="+502 0000-0000" disabled={!puedeEditar} /></Fld>
           </div>
-          <Fld label="EMAIL"><input style={S.inp} value={emp.email || ""} onChange={e => se("email", e.target.value)} placeholder="contacto@empresa.com" /></Fld>
-          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="Dirección fiscal o comercial" /></Fld>
-          <Fld label="ESLOGAN"><input style={S.inp} value={emp.eslogan || ""} onChange={e => se("eslogan", e.target.value)} placeholder="Servicios de Movilidad Corporativa" /></Fld>
-          <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
+          <Fld label="EMAIL"><input style={S.inp} value={emp.email || ""} onChange={e => se("email", e.target.value)} placeholder="contacto@empresa.com" disabled={!puedeEditar} /></Fld>
+          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="Direcci?n fiscal o comercial" disabled={!puedeEditar} /></Fld>
+          <Fld label="ESLOGAN"><input style={S.inp} value={emp.eslogan || ""} onChange={e => se("eslogan", e.target.value)} placeholder="Servicios de Movilidad Corporativa" disabled={!puedeEditar} /></Fld>
+          {puedeEditar ? <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
             {saving ? "Guardando..." : "Guardar cambios"}
-          </button>
+          </button> : <div style={{ fontSize: 11, color: T.mut }}>Solo consulta; solo super_admin puede modificar estos datos.</div>}
         </div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -107,11 +109,11 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
             ) : (
               <div style={{ width: 80, height: 80, borderRadius: 10, background: T.accDim, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28, fontWeight: 900, color: T.acc }}>{(emp.nombre || "E").trim().charAt(0).toUpperCase()}</div>
             )}
-            <label style={{ ...S.btn("primary"), fontSize: 11, cursor: "pointer" }}>
+            {puedeEditar && <label style={{ ...S.btn("primary"), fontSize: 11, cursor: "pointer" }}>
               {emp.logo_url ? "Cambiar logo" : "Subir logo"}
               <input type="file" accept="image/png,image/jpeg" style={{ display: "none" }} onChange={subirLogo} />
-            </label>
-            {emp.logo_url && (
+            </label>}
+            {puedeEditar && emp.logo_url && (
               <button onClick={() => se("logo_url", "")} style={{ ...S.btn("ghost"), fontSize: 11 }}>Eliminar</button>
             )}
           </div>
@@ -150,7 +152,7 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
         <div style={S.card}>
           <div style={{ fontSize: 12, fontWeight: 700, color: T.acc, marginBottom: 8 }}>Tarifa de limpieza</div>
           <Fld label="MONTO (Q)">
-            <input style={S.inp} type="number" step="0.01" value={emp.tarifa_limpieza ?? 75} onChange={e => se("tarifa_limpieza", parseFloat(e.target.value) || 0)} placeholder="75.00" />
+            <input style={S.inp} type="number" step="0.01" value={emp.tarifa_limpieza ?? 75} onChange={e => se("tarifa_limpieza", parseFloat(e.target.value) || 0)} placeholder="75.00" disabled={!puedeEditar} />
           </Fld>
         </div>
       </div>
@@ -158,22 +160,22 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving }) {
   );
 }
 
-function PanelPerfil({ emp, setEmp, guardarEmp, saving }) {
+function PanelPerfil({ emp, setEmp, guardarEmp, saving, puedeEditar }) {
   const se = (k, v) => setEmp(p => ({ ...p, [k]: v }));
   return (
     <div style={{ maxWidth: 500 }}>
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Información de contacto</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-          <Fld label="PERSONA DE CONTACTO"><input style={S.inp} value={emp.contacto || ""} onChange={e => se("contacto", e.target.value)} placeholder="Oscar Gálvez" /></Fld>
+          <Fld label="PERSONA DE CONTACTO"><input style={S.inp} value={emp.contacto || ""} onChange={e => se("contacto", e.target.value)} placeholder="Oscar Gálvez" disabled={!puedeEditar} /></Fld>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11 }}>
-            <Fld label="TEL. CONTACTO"><input style={S.inp} value={emp.tel_contacto || ""} onChange={e => se("tel_contacto", e.target.value)} placeholder="+502 0000-0000" /></Fld>
-            <Fld label="EMAIL CONTACTO"><input style={S.inp} value={emp.email_contacto || ""} onChange={e => se("email_contacto", e.target.value)} placeholder="oscar@tzununsa.com" /></Fld>
+            <Fld label="TEL. CONTACTO"><input style={S.inp} value={emp.tel_contacto || ""} onChange={e => se("tel_contacto", e.target.value)} placeholder="+502 0000-0000" disabled={!puedeEditar} /></Fld>
+            <Fld label="EMAIL CONTACTO"><input style={S.inp} value={emp.email_contacto || ""} onChange={e => se("email_contacto", e.target.value)} placeholder="oscar@tzununsa.com" disabled={!puedeEditar} /></Fld>
           </div>
-          <Fld label="SITIO WEB"><input style={S.inp} value={emp.web || ""} onChange={e => se("web", e.target.value)} placeholder="https://tzununsa.com" /></Fld>
-          <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
+          <Fld label="SITIO WEB"><input style={S.inp} value={emp.web || ""} onChange={e => se("web", e.target.value)} placeholder="https://tzununsa.com" disabled={!puedeEditar} /></Fld>
+          {puedeEditar && <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
             {saving ? "Guardando..." : "Guardar"}
-          </button>
+          </button>}
         </div>
       </div>
     </div>
@@ -792,66 +794,203 @@ function PanelRoles({ showToast }) {
   );
 }
 
-function PanelImpuestos({ empId, showToast }) {
-  const [iva, setIva] = useState(5);
-  const [exch, setExch] = useState(7.70);
-  const [exchEur, setExchEur] = useState("");
+function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
+  const [fiscal, setFiscal] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+
   useEffect(() => {
-    dbGet("empresas", `&select=id,tasa_iva,tasa_cambio,tasa_eur&id=eq.${empId}`).then(d => {
-      if (d?.[0]) {
-        if (d[0].tasa_iva) setIva(d[0].tasa_iva);
-        if (d[0].tasa_cambio) setExch(d[0].tasa_cambio);
-        setExchEur(d[0].tasa_eur !== null && d[0].tasa_eur !== undefined ? String(d[0].tasa_eur) : "");
-      }
-    });
-  }, [empId]);
+    let vigente = true;
+    setFiscal(null);
+    setError("");
+    if (!empId) {
+      setLoading(false);
+      return () => { vigente = false; };
+    }
+
+    setLoading(true);
+    api(`/empresas?select=id,regimen_tributario,tasa_impuesto,tasa_iva,tasa_cambio&id=eq.${encodeURIComponent(empId)}&limit=1`)
+      .then(filas => {
+        const empresa = Array.isArray(filas) ? filas[0] : null;
+        if (!empresa || String(empresa.id) !== String(empId)) {
+          throw new Error("No se encontró la empresa activa autorizada.");
+        }
+        if (!vigente) return;
+        const regimenTributario = empresa.regimen_tributario ?? "";
+        const tasaImpuestoGuardada = empresa.tasa_impuesto == null ? "" : String(empresa.tasa_impuesto);
+        const tasaImpuestoInicial = tasaImpuestoGuardada !== ""
+          ? tasaImpuestoGuardada
+          : obtenerTasaImpuesto(regimenTributario);
+        setFiscal({
+          empresaId: String(empresa.id),
+          regimenTributario,
+          tasaImpuesto: tasaImpuestoInicial == null ? "" : String(tasaImpuestoInicial),
+          tasaIva: empresa.tasa_iva == null ? "" : String(empresa.tasa_iva),
+          tasaCambio: empresa.tasa_cambio == null ? "" : String(empresa.tasa_cambio),
+        });
+      })
+      .catch(err => {
+        if (vigente) setError(`No se pudo cargar la configuración tributaria: ${err.message}`);
+      })
+      .finally(() => {
+        if (vigente) setLoading(false);
+      });
+
+    return () => { vigente = false; };
+  }, [empId, reload]);
+
+  const cambiarCampo = (campo, valor) => {
+    setFiscal(actual => actual?.empresaId === String(empId)
+      ? { ...actual, [campo]: valor }
+      : actual);
+    setError("");
+  };
+
+  const cambiarRegimen = e => {
+    const regimenTributario = e.target.value;
+    const tasaImpuesto = obtenerTasaImpuesto(regimenTributario);
+    setFiscal(actual => actual?.empresaId === String(empId)
+      ? { ...actual, regimenTributario, tasaImpuesto: tasaImpuesto == null ? "" : String(tasaImpuesto) }
+      : actual);
+    setError("");
+  };
+
   const guardar = async () => {
-    const eur = Number(exchEur);
-    if (!Number.isFinite(eur) || eur <= 0) {
-      showToast("La tasa EUR debe ser mayor que cero", "err");
+    if (!puedeEditarImpuestos || !empId || fiscal?.empresaId !== String(empId)) return;
+    const tasaImpuesto = obtenerTasaImpuesto(fiscal.regimenTributario);
+    if (!configuracionTributariaValida(fiscal.regimenTributario, fiscal.tasaImpuesto)) {
+      setError("Selecciona un régimen tributario válido y su tasa correspondiente.");
       return;
     }
-    await dbUpd("empresas", empId, { tasa_iva: iva, tasa_cambio: exch, tasa_eur: eur });
-    showToast("Configuración fiscal guardada");
+    const tasaIva = Number(fiscal.tasaIva);
+    if (![0, 5, 12].includes(tasaIva)) {
+      setError("Selecciona una tasa comercial compatible con la configuración histórica.");
+      return;
+    }
+    const tasaCambio = Number(fiscal.tasaCambio);
+    if (!Number.isFinite(tasaCambio) || tasaCambio <= 0) {
+      setError("La tasa de cambio debe ser mayor que cero.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    try {
+      const filas = await api(`/empresas?id=eq.${encodeURIComponent(empId)}`, {
+        method: "PATCH",
+        extraHeaders: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          regimen_tributario: fiscal.regimenTributario,
+          tasa_impuesto: tasaImpuesto,
+          tasa_iva: tasaIva,
+          tasa_cambio: tasaCambio,
+        }),
+
+  if (!empId) {
+    return <div style={S.card}>Selecciona una empresa activa para consultar su configuración tributaria.</div>;
+  }
+  if (loading || (!error && fiscal?.empresaId !== String(empId))) return <Spinner />;
+  if (error && !fiscal) {
+    return (
+      <div style={{ ...S.card, maxWidth: 640 }}>
+        <div style={{ color: T.red, fontSize: 12, marginBottom: 10 }}>{error}</div>
+        <button onClick={() => setReload(value => value + 1)} style={S.btn("ghost")}>Reintentar</button>
+      </div>
+    );
+  }
+  if (!fiscal || fiscal.empresaId !== String(empId)) return <Spinner />;
+
+  const regimenSeleccionado = Object.prototype.hasOwnProperty.call(REGIMENES_TRIBUTARIOS, fiscal.regimenTributario)
+    ? REGIMENES_TRIBUTARIOS[fiscal.regimenTributario]
+    : null;
+  const tasaConsistente = configuracionTributariaValida(fiscal.regimenTributario, fiscal.tasaImpuesto);
+
+      });
+      const actualizada = Array.isArray(filas) ? filas[0] : null;
+      if (!actualizada || String(actualizada.id) !== String(empId)) {
+        throw new Error("La empresa activa no fue actualizada; verifica el acceso y los permisos.");
+      }
+      showToast("Configuración fiscal guardada");
+    } catch (err) {
+      setError(`No se pudo guardar la configuración fiscal: ${err.message}`);
+    } finally {
+      setSaving(false);
+    }
   };
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, maxWidth: 640 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, maxWidth: 760 }}>
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Tasa de Cambio</div>
         <label style={S.lbl}>GTQ por 1 USD</label>
         <input style={{ ...S.inp, fontSize: 20, fontWeight: 700, color: T.acc }}
-          type="number" step="0.01" value={exch} onChange={e => setExch(parseFloat(e.target.value) || 7.70)} />
+          type="number" step="0.01" min="0.01" value={fiscal.tasaCambio}
+          onChange={e => cambiarCampo("tasaCambio", e.target.value)} disabled={!puedeEditarImpuestos || saving} />
         <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10, padding: "10px 14px", background: T.surf, borderRadius: 9, fontSize: 14 }}>
           <span style={{ color: T.sub }}>1 USD =</span>
-          <span style={{ fontWeight: 800, color: T.acc }}>Q {fmt(exch)}</span>
+          <span style={{ fontWeight: 800, color: T.acc }}>Q {fmt(Number(fiscal.tasaCambio) || 0)}</span>
         </div>
-        <label style={{ ...S.lbl, marginTop: 12 }}>GTQ por 1 EUR</label>
-        <input style={{ ...S.inp, fontSize: 20, fontWeight: 700, color: T.acc }}
-          type="number" step="0.01" value={exchEur} onChange={e => setExchEur(e.target.value)} placeholder="Sin tasa configurada" />
       </div>
       <div style={S.card}>
-        <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Régimen Fiscal (IVA)</div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Régimen Tributario Real</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label style={S.lbl}>RÉGIMEN</label>
+          <select style={S.sel} value={fiscal.regimenTributario} onChange={cambiarRegimen} disabled={!puedeEditarImpuestos || saving}>
+            <option value="">— Seleccionar régimen —</option>
+            {Object.entries(REGIMENES_TRIBUTARIOS).map(([valor, regimen]) => (
+              <option key={valor} value={valor}>{regimen.label}</option>
+            ))}
+            {fiscal.regimenTributario && !regimenSeleccionado && (
+              <option value={fiscal.regimenTributario} disabled>Valor no reconocido: {fiscal.regimenTributario}</option>
+            )}
+          </select>
+          <label style={{ ...S.lbl, marginTop: 6 }}>TASA DEL RÉGIMEN</label>
+          <div style={{ fontSize: 20, fontWeight: 800, color: T.acc }}>
+            {tasaConsistente
+              ? fiscal.regimenTributario === "SIN_IVA" ? "Sin IVA (0%)" : `${fiscal.tasaImpuesto}%`
+              : "Sin configurar"}
+          </div>
+          {!tasaConsistente && (fiscal.regimenTributario || fiscal.tasaImpuesto !== "") && (
+            <div style={{ fontSize: 11, color: T.red }}>
+              La configuración guardada está incompleta o la tasa no corresponde al régimen.
+              Selecciona el régimen correcto para establecer su tasa.
+            </div>
+          )}
+        </div>
+      </div>
+      <div style={S.card}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 8 }}>Porcentaje comercial compatible</div>
+        <div style={{ fontSize: 11, color: T.mut, marginBottom: 12 }}>
+          Se conserva `tasa_iva` para compatibilidad. Este porcentaje es independiente del régimen tributario y no modifica cotizaciones existentes.
+        </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {[
-            { v: 12, l: "12% - Régimen General" },
-            { v: 5, l: "5% - Pequeño Contribuyente" },
-            { v: 0, l: "Sin IVA" },
-          ].map(o => (
-            <button key={o.v} onClick={() => setIva(o.v)}
-              style={{ ...S.btn(iva === o.v ? "primary" : "ghost"), textAlign: "left", justifyContent: "flex-start" }}>
-              {o.l}
+            { valor: 12, etiqueta: "12% - General" },
+            { valor: 5, etiqueta: "5% - Pequeño Contribuyente" },
+            { valor: 0, etiqueta: "Sin IVA" },
+          ].map(opcion => (
+            <button key={opcion.valor} onClick={() => cambiarCampo("tasaIva", String(opcion.valor))}
+              disabled={!puedeEditarImpuestos || saving}
+              style={{ ...S.btn(Number(fiscal.tasaIva) === opcion.valor ? "primary" : "ghost"), textAlign: "left", justifyContent: "flex-start" }}>
+              {opcion.etiqueta}
             </button>
           ))}
         </div>
       </div>
-      <div style={{ gridColumn: "span 2" }}>
-        <button onClick={guardar} style={{ ...S.btn("primary"), width: "100%" }}>Guardar configuración fiscal</button>
-      </div>
+      {error && <div style={{ gridColumn: "span 2", fontSize: 11, color: T.red }}>{error}</div>}
+      {!puedeEditarImpuestos && <div style={{ gridColumn: "span 2", fontSize: 11, color: T.mut }}>Configuración fiscal en modo consulta.</div>}
+      {puedeEditarImpuestos && <div style={{ gridColumn: "span 2" }}>
+        <button onClick={guardar} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
+          {saving ? "Guardando..." : "Guardar configuración fiscal"}
+        </button>
+      </div>}
     </div>
   );
 }
 
-function PanelGeneral({ empId, showToast }) {
+    if (!puedeEditar) return;
+function PanelGeneral({ empId, showToast, puedeEditar }) {
   const [moneda, setMoneda] = useState("GTQ");
   const [pagoDef, setPagoDef] = useState("efectivo");
   useEffect(() => {
@@ -872,19 +1011,19 @@ function PanelGeneral({ empId, showToast }) {
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Configuración general</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
           <Fld label="MONEDA PREDETERMINADA">
-            <select style={S.sel} value={moneda} onChange={e => setMoneda(e.target.value)}>
+            <select style={S.sel} value={moneda} onChange={e => setMoneda(e.target.value)} disabled={!puedeEditar}>
               <option value="GTQ">GTQ — Quetzal Guatemalteco</option>
               <option value="USD">USD — Dólar Americano</option>
             </select>
           </Fld>
           <Fld label="MÉTODO DE PAGO PREDETERMINADO">
-            <select style={S.sel} value={pagoDef} onChange={e => setPagoDef(e.target.value)}>
+            <select style={S.sel} value={pagoDef} onChange={e => setPagoDef(e.target.value)} disabled={!puedeEditar}>
               <option value="efectivo">Efectivo / Transferencia</option>
               <option value="tarjeta">Tarjeta Crédito/Débito</option>
               <option value="mixto">Mixto</option>
             </select>
           </Fld>
-          <button onClick={guardar} style={{ ...S.btn("primary"), width: "100%" }}>Guardar</button>
+          {puedeEditar ? <button onClick={guardar} style={{ ...S.btn("primary"), width: "100%" }}>Guardar</button> : <div style={{ fontSize: 11, color: T.mut }}>Configuración general en modo consulta.</div>}
         </div>
       </div>
     </div>
@@ -915,11 +1054,12 @@ function PanelMonedas() {
           ))}
         </tbody>
       </table>
+    if (!puedeEditar) return;
     </div>
   );
 }
 
-function PanelTerminos({ empId, showToast }) {
+function PanelTerminos({ empId, showToast, puedeEditar }) {
   const [seleccion, setSeleccion] = useState("50% anticipo");
   useEffect(() => {
     dbGet("empresas", `&select=termino_pago_def&id=eq.${empId}`).then(d => {
@@ -938,7 +1078,7 @@ function PanelTerminos({ empId, showToast }) {
       <div style={{ fontSize: 12, color: T.sub, marginBottom: 14 }}>Seleccioná el plazo por defecto para cotizaciones y facturas.</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {OPCIONES.map(t => (
-          <button key={t} onClick={() => guardar(t)}
+          <button key={t} onClick={() => guardar(t)} disabled={!puedeEditar}
             style={{
               padding: "6px 14px", borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: "pointer",
               background: seleccion === t ? T.accDim : T.surf,
@@ -1328,16 +1468,20 @@ const PANELS = {
   notif: PanelNotif,
 };
 
+  const [errorEmpresaActiva, setErrorEmpresaActiva] = useState("");
 const SUB_ADMIN = [
   { id: "empresasAdmin", label: "Empresas" },
+  const [rolEmpresaId, setRolEmpresaId] = useState(null);
   { id: "usuarios",      label: "Usuarios" },
   { id: "vinculos",      label: "Vínculos" },
   { id: "bitacora",      label: "Bitácora" },
+  const empresaActivaConfirmada = empIdProp != null
+    && empId != null
+    && String(empId) === String(empIdProp);
 ];
 const PANELES_GLOBALES = ["empresasAdmin", "vinculos", "bitacora"];
 
 export default function PageConfiguracion({ showToast, empId: empIdProp, userEmail, esSuperAdmin, notifyEmpresasCambiaron, onChangeEmpresa }) {
-  const [sec, setSec] = useState("org");
   const [sub, setSub] = useState("empresa");
   const [emp, setEmp] = useState({});
   const [empId, setEmpId] = useState(null);
@@ -1348,35 +1492,74 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
   });
 
   useEffect(() => {
-    const eId = empIdProp;
-    if (eId) {
-      dbGet("empresas", `&select=*&id=eq.${eId}`).then(d => {
-        if (d && d[0]) { setEmp(d[0]); setEmpId(eId); }
+    let vigente = true;
+    const eId = empIdProp == null ? null : String(empIdProp);
+    setEmp({});
+    setEmpId(null);
+    setErrorEmpresaActiva("");
+
+    if (!eId) return () => { vigente = false; };
+
+    dbGet("empresas", `&select=*&id=eq.${encodeURIComponent(eId)}`)
+      .then(filas => {
+        if (!vigente) return;
+        const empresa = Array.isArray(filas) ? filas[0] : null;
+        if (!empresa || String(empresa.id) !== eId) {
+          setErrorEmpresaActiva("No se pudo confirmar la empresa activa. Verifica el acceso e inténtalo nuevamente.");
+          return;
+        }
+        setEmp(empresa);
+        setEmpId(eId);
+      })
+      .catch(err => {
+        if (vigente) setErrorEmpresaActiva(`No se pudo cargar la empresa activa: ${err.message}`);
       });
-    } else {
-      setEmp({});
-      setEmpId(null);
-    }
+
+    return () => { vigente = false; };
   }, [empIdProp]);
 
   useEffect(() => {
     let cancel = false;
-    if (esSuperAdmin || !empId) { setRolEmpresa(null); return; }
-    getMiRolEnEmpresa(empId).then(r => { if (!cancel) setRolEmpresa(r); });
+    setRolEmpresa(null);
+    setRolEmpresaId(null);
+    if (esSuperAdmin || !empId || !empresaActivaConfirmada) {
+      return () => { cancel = true; };
+    }
+    const empresaIdConsultada = String(empId);
+    getMiRolEnEmpresa(empresaIdConsultada).then(r => {
+      if (!cancel) {
+        setRolEmpresa(r);
+        setRolEmpresaId(empresaIdConsultada);
+      }
+    });
     return () => { cancel = true; };
-  }, [empId, esSuperAdmin]);
+  }, [empId, esSuperAdmin, empresaActivaConfirmada]);
 
-  const subAdminPermitidos = esSuperAdmin
-    ? SUB_ADMIN
-    : (rolEmpresa ? SUB_ADMIN.filter(s => s.id === "usuarios") : []);
-  const secciones = (esSuperAdmin || rolEmpresa)
-    ? [...SECCIONES, { id: "admin", label: "Administración", icon: "🛡️", sub: subAdminPermitidos }]
-    : SECCIONES;
+  const rolEmpresaIdActivo = empresaActivaConfirmada
+    if (!puedeEditarConfiguracionEmpresa(esSuperAdmin)) {
+      showToast("Solo super_admin puede modificar la configuración de la empresa.", "err");
+      return;
+    }
+    && rolEmpresaId != null
+    && String(rolEmpresaId) === String(empId);
+  const rolEmpresaActivo = rolEmpresaIdActivo
+    ? rolEmpresa
+    : null;
+  const puedeEditarImpuestos = empresaActivaConfirmada
+    && (esSuperAdmin === true || (rolEmpresaIdActivo && rolEmpresa === "admin"));
+  const secciones = obtenerSeccionesConfiguracion(SECCIONES, SUB_ADMIN, { esSuperAdmin, rolEmpresa: rolEmpresaActivo });
+  const subActual = subPanelPermitido(sub, secciones) ? sub : (secciones[0]?.sub[0]?.id || "empresa");
+  const secActual = secciones.find(s => s.sub.some(sb => sb.id === subActual))?.id || secciones[0]?.id;
 
   const guardarEmp = async () => {
     if (!emp.nombre?.trim()) { showToast("Nombre requerido", "err"); return; }
     setSaving(true);
-    if (empId) await dbUpd("empresas", empId, {
+    const resultado = empId && await dbUpd("empresas", empId, {
+    if (resultado?.error || !resultado) {
+      showToast("No se pudo guardar la configuración. Verifica los permisos y vuelve a intentar.", "err");
+      return;
+    }
+    showToast("Guardado");
       nombre: emp.nombre, nit: emp.nit, direccion: emp.direccion,
       telefono: emp.telefono, email: emp.email,
       eslogan: emp.eslogan, banco1: emp.banco1, banco2: emp.banco2, banco_usd: emp.banco_usd || "",
@@ -1388,7 +1571,6 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
       firma_digital: emp.firma_digital, titulo_footer: emp.titulo_footer,
       cierre_corporativo: emp.cierre_corporativo,
     });
-    showToast("Guardado");
     setSaving(false);
   };
 
@@ -1397,12 +1579,23 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
     document.documentElement.style.setProperty(`--theme-${key}`, val);
   };
 
-  const Panel = PANELS[sub] || PanelEmpresa;
+  const puedeEditar = puedeEditarConfiguracionEmpresa(esSuperAdmin);
+  const Panel = PANELS[subActual] || PanelEmpresa;
   const panelProps = {
-    emp, setEmp, guardarEmp, saving, showToast, empId, theme, setTheme,
-    esSuperAdmin, userEmail, notifyEmpresasCambiaron, onChangeEmpresa,
+    emp, setEmp, guardarEmp, saving, showToast,
+    empId: empresaActivaConfirmada ? empId : null, theme, setTheme,
+    esSuperAdmin, userEmail, notifyEmpresasCambiaron, onChangeEmpresa, puedeEditar, puedeEditarImpuestos,
   };
-  const contenido = (!empId && !PANELES_GLOBALES.includes(sub)) ? <SinEmpresa /> : <Panel {...panelProps} />;
+  const esPanelGlobal = PANELES_GLOBALES.includes(subActual);
+  const contenido = esPanelGlobal
+    ? <Panel {...panelProps} />
+    : !empIdProp
+      ? <SinEmpresa />
+      : !empresaActivaConfirmada
+        ? errorEmpresaActiva
+          ? <div style={{ ...S.card, color: T.red }}>{errorEmpresaActiva}</div>
+          : <Spinner />
+        : <Panel {...panelProps} />;
 
   return (
     <div style={{ display: "flex", gap: 0, minHeight: "calc(100vh - 100px)" }}>
@@ -1413,17 +1606,17 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
       }}>
         {secciones.map(s => (
           <div key={s.id}>
-            {sec === s.id && (
+            {secActual === s.id && (
               <div style={{ background: T.accDim, borderLeft: `3px solid ${T.acc}` }}>
                 <div style={{ padding: "10px 14px", fontSize: 11, fontWeight: 700, color: T.acc, letterSpacing: 0.5 }}>
                   {s.icon} {s.label}
                 </div>
                 {s.sub.map(sb => (
-                  <button key={sb.id} onClick={() => { setSec(s.id); setSub(sb.id); }}
+                  <button key={sb.id} onClick={() => setSub(sb.id)}
                     style={{
                       display: "block", width: "100%", textAlign: "left", padding: "7px 14px 7px 24px",
-                      background: sub === sb.id ? T.accDim : "transparent",
-                      color: sub === sb.id ? T.acc : T.sub, fontSize: 12, fontWeight: sub === sb.id ? 600 : 400,
+                      background: subActual === sb.id ? T.accDim : "transparent",
+                      color: subActual === sb.id ? T.acc : T.sub, fontSize: 12, fontWeight: subActual === sb.id ? 600 : 400,
                       border: "none", cursor: "pointer",
                       borderBottom: `1px solid ${T.bord}22`,
                     }}>
@@ -1432,8 +1625,8 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
                 ))}
               </div>
             )}
-            {sec !== s.id && (
-              <button onClick={() => { setSec(s.id); setSub(s.sub[0]?.id || s.id); }}
+            {secActual !== s.id && (
+              <button onClick={() => setSub(s.sub[0]?.id || s.id)}
                 style={{
                   display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left",
                   padding: "10px 14px", background: "transparent", border: "none", cursor: "pointer",
