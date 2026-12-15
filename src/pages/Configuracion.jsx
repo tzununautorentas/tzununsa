@@ -887,6 +887,18 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
           tasa_iva: tasaIva,
           tasa_cambio: tasaCambio,
         }),
+      });
+      const actualizada = Array.isArray(filas) ? filas[0] : null;
+      if (!actualizada || String(actualizada.id) !== String(empId)) {
+        throw new Error("La empresa activa no fue actualizada; verifica el acceso y los permisos.");
+      }
+      showToast("Configuración fiscal guardada");
+    } catch (err) {
+      setError(`No se pudo guardar la configuración fiscal: ${err.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (!empId) {
     return <div style={S.card}>Selecciona una empresa activa para consultar su configuración tributaria.</div>;
@@ -907,18 +919,6 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
     : null;
   const tasaConsistente = configuracionTributariaValida(fiscal.regimenTributario, fiscal.tasaImpuesto);
 
-      });
-      const actualizada = Array.isArray(filas) ? filas[0] : null;
-      if (!actualizada || String(actualizada.id) !== String(empId)) {
-        throw new Error("La empresa activa no fue actualizada; verifica el acceso y los permisos.");
-      }
-      showToast("Configuración fiscal guardada");
-    } catch (err) {
-      setError(`No se pudo guardar la configuración fiscal: ${err.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, maxWidth: 760 }}>
       <div style={S.card}>
@@ -989,7 +989,6 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
   );
 }
 
-    if (!puedeEditar) return;
 function PanelGeneral({ empId, showToast, puedeEditar }) {
   const [moneda, setMoneda] = useState("GTQ");
   const [pagoDef, setPagoDef] = useState("efectivo");
@@ -1002,6 +1001,7 @@ function PanelGeneral({ empId, showToast, puedeEditar }) {
     });
   }, [empId]);
   const guardar = async () => {
+    if (!puedeEditar) return;
     await dbUpd("empresas", empId, { moneda_def: moneda, pago_def: pagoDef });
     showToast("Configuración general guardada");
   };
@@ -1054,7 +1054,6 @@ function PanelMonedas() {
           ))}
         </tbody>
       </table>
-    if (!puedeEditar) return;
     </div>
   );
 }
@@ -1067,6 +1066,7 @@ function PanelTerminos({ empId, showToast, puedeEditar }) {
     });
   }, [empId]);
   const guardar = async (v) => {
+    if (!puedeEditar) return;
     setSeleccion(v);
     await dbUpd("empresas", empId, { termino_pago_def: v });
     showToast("Término de pago actualizado: " + v);
@@ -1468,16 +1468,11 @@ const PANELS = {
   notif: PanelNotif,
 };
 
-  const [errorEmpresaActiva, setErrorEmpresaActiva] = useState("");
 const SUB_ADMIN = [
   { id: "empresasAdmin", label: "Empresas" },
-  const [rolEmpresaId, setRolEmpresaId] = useState(null);
   { id: "usuarios",      label: "Usuarios" },
   { id: "vinculos",      label: "Vínculos" },
   { id: "bitacora",      label: "Bitácora" },
-  const empresaActivaConfirmada = empIdProp != null
-    && empId != null
-    && String(empId) === String(empIdProp);
 ];
 const PANELES_GLOBALES = ["empresasAdmin", "vinculos", "bitacora"];
 
@@ -1485,11 +1480,16 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
   const [sub, setSub] = useState("empresa");
   const [emp, setEmp] = useState({});
   const [empId, setEmpId] = useState(null);
+  const [errorEmpresaActiva, setErrorEmpresaActiva] = useState("");
   const [saving, setSaving] = useState(false);
   const [rolEmpresa, setRolEmpresa] = useState(null);
+  const [rolEmpresaId, setRolEmpresaId] = useState(null);
   const [theme, setThemeState] = useState({
     acc: "#5EEAD4", sec: "#FCD34D", red: "#FCA5A5", blue: "#93C5FD", green: "#86EFAC", purple: "#C4B5FD",
   });
+  const empresaActivaConfirmada = empIdProp != null
+    && empId != null
+    && String(empId) === String(empIdProp);
 
   useEffect(() => {
     let vigente = true;
@@ -1536,10 +1536,6 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
   }, [empId, esSuperAdmin, empresaActivaConfirmada]);
 
   const rolEmpresaIdActivo = empresaActivaConfirmada
-    if (!puedeEditarConfiguracionEmpresa(esSuperAdmin)) {
-      showToast("Solo super_admin puede modificar la configuración de la empresa.", "err");
-      return;
-    }
     && rolEmpresaId != null
     && String(rolEmpresaId) === String(empId);
   const rolEmpresaActivo = rolEmpresaIdActivo
@@ -1552,14 +1548,13 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
   const secActual = secciones.find(s => s.sub.some(sb => sb.id === subActual))?.id || secciones[0]?.id;
 
   const guardarEmp = async () => {
+    if (!puedeEditarConfiguracionEmpresa(esSuperAdmin)) {
+      showToast("Solo super_admin puede modificar la configuración de la empresa.", "err");
+      return;
+    }
     if (!emp.nombre?.trim()) { showToast("Nombre requerido", "err"); return; }
     setSaving(true);
     const resultado = empId && await dbUpd("empresas", empId, {
-    if (resultado?.error || !resultado) {
-      showToast("No se pudo guardar la configuración. Verifica los permisos y vuelve a intentar.", "err");
-      return;
-    }
-    showToast("Guardado");
       nombre: emp.nombre, nit: emp.nit, direccion: emp.direccion,
       telefono: emp.telefono, email: emp.email,
       eslogan: emp.eslogan, banco1: emp.banco1, banco2: emp.banco2, banco_usd: emp.banco_usd || "",
@@ -1572,6 +1567,11 @@ export default function PageConfiguracion({ showToast, empId: empIdProp, userEma
       cierre_corporativo: emp.cierre_corporativo,
     });
     setSaving(false);
+    if (resultado?.error || !resultado) {
+      showToast("No se pudo guardar la configuración. Verifica los permisos y vuelve a intentar.", "err");
+      return;
+    }
+    showToast("Guardado");
   };
 
   const setTheme = (key, val) => {
