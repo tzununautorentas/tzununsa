@@ -1,0 +1,505 @@
+-- Facturas: escrituras transaccionales y autorizadas por RPC.
+-- Esta migracion es DDL; no actualiza ni elimina registros existentes.
+
+DO $$
+BEGIN
+  IF to_regclass('public.facturas') IS NULL
+     OR to_regclass('public.empresas') IS NULL
+     OR to_regclass('public.emisores') IS NULL
+     OR to_regclass('public.clientes') IS NULL
+     OR to_regclass('public.reservas') IS NULL
+     OR to_regclass('public.cotizaciones') IS NULL THEN
+    RAISE EXCEPTION 'No se puede instalar la API de facturas: falta una tabla requerida.';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'financial_executor') THEN
+    EXECUTE 'CREATE ROLE financial_executor NOLOGIN NOINHERIT BYPASSRLS';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_roles
+     WHERE rolname = 'financial_executor'
+       AND (rolcanlogin OR rolinherit OR NOT rolbypassrls OR rolsuper OR rolcreatedb OR rolcreaterole)
+  ) THEN
+    RAISE EXCEPTION 'financial_executor debe ser NOLOGIN, NOINHERIT, BYPASSRLS y no administrativo.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_auth_members m
+      JOIN pg_roles r ON r.oid IN (m.roleid, m.member)
+     WHERE r.rolname = 'financial_executor'
+  ) THEN
+    RAISE EXCEPTION 'financial_executor no debe tener membresias de rol.';
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.facturas
+  ADD COLUMN IF NOT EXISTS cotizacion_id uuid;
+
+ALTER TABLE public.facturas
+  ADD COLUMN IF NOT EXISTS saldo_pendiente numeric,
+  ADD COLUMN IF NOT EXISTS anticipo_aplicado numeric,
+  ADD COLUMN IF NOT EXISTS fecha_pago timestamptz;
+
+GRANT USAGE ON SCHEMA public, authz, auth TO financial_executor;
+GRANT CREATE ON SCHEMA public TO financial_executor;
+GRANT EXECUTE ON FUNCTION auth.uid() TO financial_executor;
+GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO financial_executor;
+GRANT EXECUTE ON FUNCTION authz.es_super_admin() TO financial_executor;
+GRANT SELECT ON TABLE public.empresas, public.emisores, public.clientes,
+  public.reservas, public.cotizaciones TO financial_executor;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.facturas TO financial_executor;
+
+-- authenticated conserva lectura, pero toda escritura de facturas requiere RPC.
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.facturas FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.api_guardar_factura(
+  p_factura jsonb,
+  p_factura_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, authz, pg_temp
+AS $$
+DECLARE
+  v_auth_id uuid;
+  v_empresa_id uuid;
+  v_emisor_id uuid;
+  v_cliente_id uuid;
+  v_reserva_id uuid;
+  v_cotizacion_id uuid;
+  v_numero text;
+  v_cliente_nombre text;
+  v_estado text;
+  v_datos jsonb;
+  v_factura public.facturas%ROWTYPE;
+  v_factura_id uuid;
+  v_empresa_existente uuid;
+  v_estado_existente text;
+  v_creado boolean;
+BEGIN
+  v_auth_id := auth.uid();
+  IF v_auth_id IS NULL THEN
+    RAISE EXCEPTION 'Se requiere una sesion autenticada.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF p_factura IS NULL OR jsonb_typeof(p_factura) <> 'object' THEN
+    RAISE EXCEPTION 'Los datos de la factura no tienen un formato valido.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_factura ?| ARRAY['saldo_pendiente', 'anticipo_aplicado', 'fecha_pago'] THEN
+    RAISE EXCEPTION 'Los saldos y fechas de pago solo se actualizan al registrar un pago.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_empresa_id := NULLIF(p_factura ->> 'empresa_id', '')::uuid;
+  IF v_empresa_id IS NULL THEN
+    RAISE EXCEPTION 'La empresa es obligatoria.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.empresas e WHERE e.id = v_empresa_id) THEN
+    RAISE EXCEPTION 'La empresa indicada no existe.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF NOT authz.es_super_admin()
+     AND NOT EXISTS (
+       SELECT 1
+         FROM authz.empresas_autorizadas() AS autorizada(empresa_id)
+        WHERE autorizada.empresa_id = v_empresa_id
+     ) THEN
+    RAISE EXCEPTION 'No tienes autorizacion para guardar facturas de esta empresa.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_emisor_id := NULLIF(p_factura ->> 'emisor_id', '')::uuid;
+  v_cliente_id := NULLIF(p_factura ->> 'cliente_id', '')::uuid;
+  v_reserva_id := NULLIF(p_factura ->> 'reserva_id', '')::uuid;
+  v_cotizacion_id := NULLIF(p_factura ->> 'cotizacion_id', '')::uuid;
+
+  IF v_emisor_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.emisores e
+     WHERE e.id = v_emisor_id AND e.empresa_id = v_empresa_id
+  ) THEN
+    RAISE EXCEPTION 'El emisor no pertenece a la empresa autorizada.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_cliente_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.clientes c
+     WHERE c.id = v_cliente_id AND c.empresa_id = v_empresa_id
+  ) THEN
+    RAISE EXCEPTION 'El cliente no pertenece a la empresa autorizada.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_reserva_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.reservas r
+     WHERE r.id = v_reserva_id AND r.empresa_id = v_empresa_id
+  ) THEN
+    RAISE EXCEPTION 'La reserva no pertenece a la empresa autorizada.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_cotizacion_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.cotizaciones c
+     WHERE c.id = v_cotizacion_id AND c.empresa_id = v_empresa_id
+  ) THEN
+    RAISE EXCEPTION 'La cotizacion no pertenece a la empresa autorizada.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_numero := COALESCE(
+    NULLIF(btrim(p_factura ->> 'numero_factura'), ''),
+    NULLIF(btrim(p_factura ->> 'numero'), '')
+  );
+  v_cliente_nombre := NULLIF(btrim(COALESCE(
+    p_factura ->> 'cliente_nombre',
+    p_factura ->> 'nombre_receptor',
+    ''
+  )), '');
+  v_estado := COALESCE(NULLIF(lower(btrim(p_factura ->> 'estado')), ''), 'borrador');
+
+  IF v_numero IS NULL OR v_cliente_nombre IS NULL
+     OR NULLIF(p_factura ->> 'fecha', '') IS NULL
+     OR NULLIF(p_factura ->> 'total', '') IS NULL THEN
+    RAISE EXCEPTION 'Numero, cliente, fecha y total son obligatorios.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_factura ? 'detalles'
+     AND p_factura -> 'detalles' <> 'null'::jsonb
+     AND jsonb_typeof(p_factura -> 'detalles') <> 'array' THEN
+    RAISE EXCEPTION 'Los detalles de la factura deben ser una lista.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  v_datos := jsonb_build_object(
+    'empresa_id', to_jsonb(v_empresa_id),
+    'emisor_id', p_factura -> 'emisor_id',
+    'numero', to_jsonb(v_numero),
+    'numero_factura', to_jsonb(v_numero),
+    'serie', p_factura -> 'serie',
+    'fecha', p_factura -> 'fecha',
+    'fecha_hora_emision', p_factura -> 'fecha_hora_emision',
+    'fecha_vencimiento', p_factura -> 'fecha_vencimiento',
+    'tipo_dte', COALESCE(p_factura -> 'tipo_dte', '"FACT"'::jsonb),
+    'moneda', COALESCE(p_factura -> 'moneda', '"GTQ"'::jsonb),
+    'tasa_cambio', COALESCE(p_factura -> 'tasa_cambio', '1'::jsonb),
+    'condicion_pago', COALESCE(p_factura -> 'condicion_pago', '"contado"'::jsonb),
+    'numero_autorizacion', p_factura -> 'numero_autorizacion',
+    'fecha_certificacion', p_factura -> 'fecha_certificacion',
+    'cliente_nombre', to_jsonb(v_cliente_nombre),
+    'cliente_nit', COALESCE(p_factura -> 'cliente_nit', '"CF"'::jsonb),
+    'cliente_id', CASE WHEN v_cliente_id IS NULL THEN 'null'::jsonb ELSE to_jsonb(v_cliente_id) END,
+    'direccion_receptor', p_factura -> 'direccion_receptor',
+    'municipio_receptor', p_factura -> 'municipio_receptor',
+    'departamento_receptor', p_factura -> 'departamento_receptor',
+    'pais_receptor', COALESCE(p_factura -> 'pais_receptor', '"GT"'::jsonb),
+    'codigo_postal_receptor', p_factura -> 'codigo_postal_receptor',
+    'correo_receptor', p_factura -> 'correo_receptor',
+    'telefono_receptor', p_factura -> 'telefono_receptor',
+    'numero_cuenta', p_factura -> 'numero_cuenta',
+    'total_descuentos', COALESCE(p_factura -> 'total_descuentos', '0'::jsonb),
+    'descripcion', p_factura -> 'descripcion',
+    'detalles', CASE
+      WHEN jsonb_typeof(p_factura -> 'detalles') = 'array' THEN p_factura -> 'detalles'
+      ELSE '[]'::jsonb
+    END,
+    'subtotal', COALESCE(p_factura -> 'subtotal', '0'::jsonb),
+    'tasa_iva', COALESCE(p_factura -> 'tasa_iva', '12'::jsonb),
+    'impuestos', COALESCE(p_factura -> 'impuestos', '0'::jsonb),
+    'total', p_factura -> 'total',
+    'metodo_pago', COALESCE(p_factura -> 'metodo_pago', '"efectivo"'::jsonb),
+    'estado', to_jsonb(v_estado),
+    'notas', p_factura -> 'notas',
+    'reserva_id', CASE WHEN v_reserva_id IS NULL THEN 'null'::jsonb ELSE to_jsonb(v_reserva_id) END,
+    'cotizacion_id', CASE WHEN v_cotizacion_id IS NULL THEN 'null'::jsonb ELSE to_jsonb(v_cotizacion_id) END,
+    'nit_emisor', p_factura -> 'nit_emisor',
+    'nombre_emisor', p_factura -> 'nombre_emisor',
+    'codigo_establecimiento', p_factura -> 'codigo_establecimiento',
+    'regimen', p_factura -> 'regimen',
+    'total_gravado', p_factura -> 'total_gravado',
+    'total_exento', p_factura -> 'total_exento',
+    'total_exonerado', p_factura -> 'total_exonerado',
+    'total_no_sujeto', p_factura -> 'total_no_sujeto',
+    'textos_frases', p_factura -> 'textos_frases',
+    'qr_imagen', p_factura -> 'qr_imagen'
+  );
+  v_factura := jsonb_populate_record(NULL::public.facturas, v_datos);
+
+  IF v_factura.fecha IS NULL OR v_factura.total IS NULL
+     OR v_factura.total < 0
+     OR v_factura.total::text IN ('NaN', 'Infinity', '-Infinity') THEN
+    RAISE EXCEPTION 'La fecha o el total de la factura no son validos.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_factura_id IS NULL THEN
+    IF v_estado NOT IN ('borrador', 'certificada', 'anulada') THEN
+      RAISE EXCEPTION 'El estado inicial solicitado no esta permitido.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.facturas (
+      empresa_id, emisor_id, numero, numero_factura, serie, fecha,
+      fecha_hora_emision, fecha_vencimiento, tipo_dte, moneda, tasa_cambio,
+      condicion_pago, numero_autorizacion, fecha_certificacion, cliente_nombre,
+      cliente_nit, cliente_id, direccion_receptor, municipio_receptor,
+      departamento_receptor, pais_receptor, codigo_postal_receptor,
+      correo_receptor, telefono_receptor, numero_cuenta, total_descuentos,
+      descripcion, detalles, subtotal, tasa_iva, impuestos, total, metodo_pago,
+      estado, notas, reserva_id, cotizacion_id, nit_emisor, nombre_emisor,
+      codigo_establecimiento, regimen, total_gravado, total_exento,
+      total_exonerado, total_no_sujeto, textos_frases, qr_imagen
+    ) VALUES (
+      v_factura.empresa_id, v_factura.emisor_id, v_factura.numero,
+      v_factura.numero_factura, v_factura.serie, v_factura.fecha,
+      v_factura.fecha_hora_emision, v_factura.fecha_vencimiento,
+      v_factura.tipo_dte, v_factura.moneda, v_factura.tasa_cambio,
+      v_factura.condicion_pago, v_factura.numero_autorizacion,
+      v_factura.fecha_certificacion, v_factura.cliente_nombre,
+      v_factura.cliente_nit, v_factura.cliente_id, v_factura.direccion_receptor,
+      v_factura.municipio_receptor, v_factura.departamento_receptor,
+      v_factura.pais_receptor, v_factura.codigo_postal_receptor,
+      v_factura.correo_receptor, v_factura.telefono_receptor,
+      v_factura.numero_cuenta, v_factura.total_descuentos, v_factura.descripcion,
+      v_factura.detalles, v_factura.subtotal, v_factura.tasa_iva,
+      v_factura.impuestos, v_factura.total, v_factura.metodo_pago,
+      v_factura.estado, v_factura.notas, v_factura.reserva_id,
+      v_factura.cotizacion_id, v_factura.nit_emisor, v_factura.nombre_emisor,
+      v_factura.codigo_establecimiento, v_factura.regimen, v_factura.total_gravado,
+      v_factura.total_exento, v_factura.total_exonerado, v_factura.total_no_sujeto,
+      v_factura.textos_frases, v_factura.qr_imagen
+    )
+    RETURNING id INTO v_factura_id;
+    v_creado := true;
+  ELSE
+    IF v_estado <> 'borrador' THEN
+      RAISE EXCEPTION 'La edicion solo puede guardar una factura en borrador.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    SELECT f.empresa_id, f.estado
+      INTO v_empresa_existente, v_estado_existente
+      FROM public.facturas f
+     WHERE f.id = p_factura_id
+       AND f.empresa_id = v_empresa_id
+     FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'La factura no existe en la empresa autorizada.'
+        USING ERRCODE = '42501';
+    END IF;
+    IF v_estado_existente <> 'borrador' THEN
+      RAISE EXCEPTION 'Solo se pueden editar facturas en borrador.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    UPDATE public.facturas
+       SET emisor_id = v_factura.emisor_id,
+           numero = v_factura.numero,
+           numero_factura = v_factura.numero_factura,
+           serie = v_factura.serie,
+           fecha = v_factura.fecha,
+           fecha_hora_emision = v_factura.fecha_hora_emision,
+           fecha_vencimiento = v_factura.fecha_vencimiento,
+           tipo_dte = v_factura.tipo_dte,
+           moneda = v_factura.moneda,
+           tasa_cambio = v_factura.tasa_cambio,
+           condicion_pago = v_factura.condicion_pago,
+           numero_autorizacion = v_factura.numero_autorizacion,
+           fecha_certificacion = v_factura.fecha_certificacion,
+           cliente_nombre = v_factura.cliente_nombre,
+           cliente_nit = v_factura.cliente_nit,
+           cliente_id = v_factura.cliente_id,
+           direccion_receptor = v_factura.direccion_receptor,
+           municipio_receptor = v_factura.municipio_receptor,
+           departamento_receptor = v_factura.departamento_receptor,
+           pais_receptor = v_factura.pais_receptor,
+           codigo_postal_receptor = v_factura.codigo_postal_receptor,
+           correo_receptor = v_factura.correo_receptor,
+           telefono_receptor = v_factura.telefono_receptor,
+           numero_cuenta = v_factura.numero_cuenta,
+           total_descuentos = v_factura.total_descuentos,
+           descripcion = v_factura.descripcion,
+           detalles = v_factura.detalles,
+           subtotal = v_factura.subtotal,
+           tasa_iva = v_factura.tasa_iva,
+           impuestos = v_factura.impuestos,
+           total = v_factura.total,
+           metodo_pago = v_factura.metodo_pago,
+           notas = v_factura.notas,
+           reserva_id = v_factura.reserva_id,
+           cotizacion_id = v_factura.cotizacion_id,
+           nit_emisor = v_factura.nit_emisor,
+           nombre_emisor = v_factura.nombre_emisor,
+           codigo_establecimiento = v_factura.codigo_establecimiento,
+           regimen = v_factura.regimen,
+           total_gravado = v_factura.total_gravado,
+           total_exento = v_factura.total_exento,
+           total_exonerado = v_factura.total_exonerado,
+           total_no_sujeto = v_factura.total_no_sujeto,
+           textos_frases = v_factura.textos_frases,
+           qr_imagen = v_factura.qr_imagen
+     WHERE id = p_factura_id
+       AND empresa_id = v_empresa_id
+       AND estado = 'borrador'
+    RETURNING id INTO v_factura_id;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'La factura cambio de estado y ya no puede editarse.'
+        USING ERRCODE = '42501';
+    END IF;
+    v_creado := false;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'factura_id', v_factura_id,
+    'creado', v_creado
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.api_cambiar_estado_factura(
+  p_factura_id uuid,
+  p_estado text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, authz, pg_temp
+AS $$
+DECLARE
+  v_auth_id uuid;
+  v_empresa_id uuid;
+  v_estado_actual text;
+BEGIN
+  v_auth_id := auth.uid();
+  IF v_auth_id IS NULL THEN
+    RAISE EXCEPTION 'Se requiere una sesion autenticada.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_factura_id IS NULL OR p_estado NOT IN ('emitida', 'anulada') THEN
+    RAISE EXCEPTION 'Solo se permite emitir o anular una factura.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT f.empresa_id, f.estado
+    INTO v_empresa_id, v_estado_actual
+    FROM public.facturas f
+   WHERE f.id = p_factura_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'La factura solicitada no existe.'
+      USING ERRCODE = 'P0002';
+  END IF;
+
+  IF NOT authz.es_super_admin()
+     AND NOT EXISTS (
+       SELECT 1
+         FROM authz.empresas_autorizadas() AS autorizada(empresa_id)
+        WHERE autorizada.empresa_id = v_empresa_id
+     ) THEN
+    RAISE EXCEPTION 'No tienes autorizacion para cambiar esta factura.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_estado_actual IN ('pagada', 'parcial') THEN
+    RAISE EXCEPTION 'Los estados de pago solo cambian al registrar un pago.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_estado = 'emitida' AND v_estado_actual <> 'borrador' THEN
+    RAISE EXCEPTION 'Solo se pueden emitir facturas en borrador.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_estado = 'anulada' AND v_estado_actual NOT IN ('borrador', 'emitida', 'certificada') THEN
+    RAISE EXCEPTION 'El estado actual de la factura no permite anularla.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.facturas
+     SET estado = p_estado,
+         saldo_pendiente = CASE
+           WHEN p_estado = 'anulada' THEN 0
+           ELSE saldo_pendiente
+         END
+   WHERE id = p_factura_id
+     AND empresa_id = v_empresa_id;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'factura_id', p_factura_id,
+    'estado', p_estado
+  );
+END;
+$$;
+
+ALTER FUNCTION public.api_guardar_factura(jsonb, uuid) OWNER TO financial_executor;
+ALTER FUNCTION public.api_cambiar_estado_factura(uuid, text) OWNER TO financial_executor;
+REVOKE CREATE ON SCHEMA public FROM financial_executor;
+
+REVOKE ALL ON FUNCTION public.api_guardar_factura(jsonb, uuid) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.api_cambiar_estado_factura(uuid, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.api_guardar_factura(jsonb, uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.api_cambiar_estado_factura(uuid, text) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.trg_proteger_campos_pago_factura()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+  IF current_user = 'financial_executor' THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE'
+     AND (
+       OLD.saldo_pendiente IS DISTINCT FROM NEW.saldo_pendiente
+       OR OLD.anticipo_aplicado IS DISTINCT FROM NEW.anticipo_aplicado
+       OR OLD.fecha_pago IS DISTINCT FROM NEW.fecha_pago
+       OR (NEW.estado IN ('pagada', 'parcial') AND OLD.estado IS DISTINCT FROM NEW.estado)
+     ) THEN
+    RAISE EXCEPTION 'Los saldos, fechas y estados de pago solo pueden actualizarse por el registro real de pagos.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.trg_proteger_campos_pago_factura() OWNER TO financial_executor;
+REVOKE ALL ON FUNCTION public.trg_proteger_campos_pago_factura() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_proteger_campos_pago_factura ON public.facturas;
+CREATE TRIGGER trg_proteger_campos_pago_factura
+  BEFORE INSERT OR UPDATE ON public.facturas
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_proteger_campos_pago_factura();
+
+DO $$
+BEGIN
+  IF has_table_privilege('authenticated', 'public.facturas', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.facturas', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.facturas', 'DELETE') THEN
+    RAISE EXCEPTION 'La escritura directa de facturas sigue habilitada para authenticated.';
+  END IF;
+
+  IF has_function_privilege('anon', 'public.api_guardar_factura(jsonb,uuid)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.api_cambiar_estado_factura(uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon no debe poder ejecutar las RPC de facturas.';
+  END IF;
+END;
+$$;

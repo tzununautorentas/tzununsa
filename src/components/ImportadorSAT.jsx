@@ -3,7 +3,8 @@
 // Soporta: facturas emitidas (ventas) y facturas recibidas (compras)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 import React, { useState, useRef } from 'react';
-import { T, S, fmt, today, api } from '../config.js';
+import { T, S, fmt, today, api, rpc } from '../config.js';
+import { guardarFactura } from '../services/facturacionCore.js';
 
 // â”€â”€â”€ Cargar SheetJS desde CDN â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const cargarXLSX = () => new Promise((resolve, reject) => {
@@ -227,11 +228,6 @@ export default function ImportadorSAT({ tipo, empId, emisores = [], userEmail = 
         .filter(Boolean)
     );
 
-    // Cargar clientes existentes por NIT
-    const cliExist = await api(`/clientes?empresa_id=eq.${empId}&select=id,nombre,nit`).catch(() => []);
-    const cliMap = {};
-    (cliExist || []).forEach(c => { if (c.nit) cliMap[normNIT(c.nit)] = c; });
-
     // Emisor por defecto: el del usuario logueado, o el primero configurado
     const emisorMap = {};
     (emisores || []).forEach(x => { if (x.nit) emisorMap[normNIT(x.nit)] = x; });
@@ -247,28 +243,15 @@ export default function ImportadorSAT({ tipo, empId, emisores = [], userEmail = 
       if (clave && existSet.has(clave)) { res.duplicados++; continue; }
 
       try {
-        // Buscar o crear cliente
+        // Los importadores no crean ni modifican clientes por REST.
         let clienteId = null;
         if (f.nitRec && f.nitRec !== 'CF') {
-          const c = cliMap[f.nitRec];
-          if (c) {
-            clienteId = c.id;
-          } else if (f.nombreRec) {
-            const nuevo = await api('/clientes', {
-              method: 'POST',
-              body: JSON.stringify({ empresa_id: empId, nombre: f.nombreRec, nit: f.nitRec, tipo: 'empresa' }),
-              extraHeaders: { Prefer: 'return=representation' },
-            });
-            const n = Array.isArray(nuevo) ? nuevo[0] : nuevo;
-            if (n?.id) { cliMap[f.nitRec] = n; clienteId = n.id; res.clientesCreados++; }
-          }
+          clienteId = null;
         }
 
         const emisorSel = emisorMap[f.nitEmi] || emisorDefault;
 
-        await api('/facturas', {
-          method: 'POST',
-          body: JSON.stringify({
+        const payload = {
             empresa_id:     empId,
             numero:         f.numDoc || `${f.serie || 'SAT'}-${Date.now()}-${i + 1}`,
             numero_factura: f.numDoc || null,
@@ -300,9 +283,8 @@ export default function ImportadorSAT({ tipo, empId, emisores = [], userEmail = 
             metodo_pago:    'efectivo',
             estado:         normText(f.estado).includes('anulad') || normText(f.anulado) === 'si' ? 'anulada' : 'certificada',
             notas:          `Autorizacion SAT: ${f.autorizacion || ''} | Estado SAT: ${f.estado || 'Vigente'} | Importado desde Agencia Virtual SAT`,
-          }),
-          extraHeaders: { Prefer: 'return=minimal' },
-        });
+        };
+        await guardarFactura(rpc, payload);
 
         if (clave) existSet.add(clave);
         res.importados++;
