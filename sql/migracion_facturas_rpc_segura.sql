@@ -2,9 +2,6 @@
 -- Esta migracion es DDL; no actualiza ni elimina registros existentes.
 
 DO $$
-DECLARE
-  v_count bigint;
-  v_bad bigint;
 BEGIN
   IF to_regclass('public.facturas') IS NULL
      OR to_regclass('public.empresas') IS NULL
@@ -12,6 +9,7 @@ BEGIN
      OR to_regclass('public.clientes') IS NULL
      OR to_regclass('public.reservas') IS NULL
      OR to_regclass('public.cotizaciones') IS NULL
+     OR to_regclass('public.cuentas_bancarias') IS NULL
      OR to_regclass('public.pagos_recibidos') IS NULL
      OR to_regclass('public.movimientos_bancarios') IS NULL THEN
     RAISE EXCEPTION 'No se puede instalar la API de facturas: falta una tabla requerida.';
@@ -31,6 +29,52 @@ BEGIN
        AND column_name = 'factura_id'
   ) THEN
     RAISE EXCEPTION 'No se puede instalar la API de facturas: faltan las referencias factura_id requeridas.';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'cuentas_bancarias'
+       AND column_name = 'activo'
+  ) THEN
+    RAISE EXCEPTION 'No se puede instalar la API de pagos: falta cuentas_bancarias.activo.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM (VALUES
+        ('pagos_recibidos','id'),
+        ('pagos_recibidos','empresa_id'),
+        ('pagos_recibidos','fecha'),
+        ('pagos_recibidos','cliente_nombre'),
+        ('pagos_recibidos','monto'),
+        ('pagos_recibidos','metodo'),
+        ('pagos_recibidos','cuenta_bancaria_id'),
+        ('movimientos_bancarios','id'),
+        ('movimientos_bancarios','empresa_id'),
+        ('movimientos_bancarios','cuenta_id'),
+        ('movimientos_bancarios','fecha'),
+        ('movimientos_bancarios','tipo'),
+        ('movimientos_bancarios','descripcion'),
+        ('movimientos_bancarios','monto'),
+        ('facturas','id'),
+        ('facturas','empresa_id'),
+        ('facturas','estado'),
+        ('facturas','total'),
+        ('facturas','saldo_pendiente'),
+        ('facturas','anticipo_aplicado'),
+        ('facturas','fecha_pago')
+      ) AS requerido(table_name,column_name)
+    WHERE NOT EXISTS (
+      SELECT 1
+        FROM information_schema.columns c
+       WHERE c.table_schema = 'public'
+         AND c.table_name = requerido.table_name
+         AND c.column_name = requerido.column_name
+    )
+  ) THEN
+    RAISE EXCEPTION 'No se puede instalar la API de pagos: faltan columnas financieras requeridas.';
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'financial_executor') THEN
@@ -54,23 +98,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'financial_executor no debe tener membresias de rol.';
   END IF;
-
-  SELECT count(*), count(*) FILTER (
-    WHERE NOT p.prosecdef
-       OR pg_get_functiondef(p.oid) NOT ILIKE '%SET search_path%'
-  )
-    INTO v_count, v_bad
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid = p.pronamespace
-   WHERE n.nspname = 'public'
-     AND p.proname = 'api_registrar_pago_recibido';
-
-  IF v_count = 0 THEN
-    RAISE EXCEPTION 'No se puede instalar la proteccion de pagos: falta api_registrar_pago_recibido.';
-  END IF;
-  IF v_bad <> 0 THEN
-    RAISE EXCEPTION 'api_registrar_pago_recibido debe ser SECURITY DEFINER.';
-  END IF;
 END;
 $$;
 
@@ -89,11 +116,15 @@ GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO financial_executor;
 GRANT EXECUTE ON FUNCTION authz.es_super_admin() TO financial_executor;
 GRANT SELECT ON TABLE public.empresas, public.emisores, public.clientes,
   public.reservas, public.cotizaciones TO financial_executor;
+GRANT SELECT, UPDATE ON TABLE public.cuentas_bancarias TO financial_executor;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.pagos_recibidos TO financial_executor;
+GRANT SELECT, INSERT ON TABLE public.movimientos_bancarios TO financial_executor;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.facturas TO financial_executor;
-GRANT SELECT ON TABLE public.pagos_recibidos, public.movimientos_bancarios TO financial_executor;
 
 -- authenticated conserva lectura, pero toda escritura de facturas requiere RPC.
 REVOKE INSERT, UPDATE, DELETE ON TABLE public.facturas FROM PUBLIC, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.pagos_recibidos FROM PUBLIC, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.movimientos_bancarios FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.api_guardar_factura(
   p_factura jsonb,
@@ -546,25 +577,372 @@ CREATE TRIGGER trg_proteger_campos_pago_factura
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_proteger_campos_pago_factura();
 
--- La RPC real de pagos pasa a ser una operacion SECURITY DEFINER confiable.
--- Su owner determina el contexto de current_user del trigger y evita GUC manipulables.
-DO $$
+CREATE SCHEMA IF NOT EXISTS financial_private;
+REVOKE ALL ON SCHEMA financial_private FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA financial_private TO financial_executor;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION financial_private.api_registrar_pago_recibido(
+  p_pago_id uuid,
+  p_empresa_id uuid,
+  p_fecha date,
+  p_cliente_nombre text,
+  p_monto numeric,
+  p_metodo text,
+  p_referencia text,
+  p_concepto text,
+  p_reserva_id uuid,
+  p_factura_id uuid,
+  p_cotizacion_id uuid,
+  p_cuenta_bancaria_id uuid,
+  p_emisor_id uuid,
+  p_notas text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, authz, financial_private, pg_temp
+AS $$
 DECLARE
-  r record;
+  v_auth_id uuid;
+  v_pago_existente uuid;
+  v_pago_empresa uuid;
+  v_pago_cuenta uuid;
+  v_pago_monto numeric;
+  v_pago_referencia text;
+  v_movimiento_count bigint;
+  v_movimiento_empresa uuid;
+  v_movimiento_cuenta uuid;
+  v_movimiento_monto numeric;
+  v_movimiento_referencia text;
+  v_saldo_factura numeric;
+  v_movimiento_existente uuid;
+  v_cuenta_empresa uuid;
+  v_factura_empresa uuid;
+  v_reserva_empresa uuid;
+  v_cotizacion_empresa uuid;
+  v_emisor_empresa uuid;
+  v_saldo numeric;
+  v_saldo_nuevo numeric;
+  v_estado text;
+  v_pago_payload jsonb;
+  v_movimiento_payload jsonb;
 BEGIN
-  FOR r IN
-    SELECT p.oid
-      FROM pg_proc p
-      JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public'
-       AND p.proname = 'api_registrar_pago_recibido'
-  LOOP
-    EXECUTE format('ALTER FUNCTION %s OWNER TO financial_executor', r.oid::regprocedure);
-    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', r.oid::regprocedure);
-    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.oid::regprocedure);
-  END LOOP;
+  v_auth_id := auth.uid();
+  IF v_auth_id IS NULL THEN
+    RAISE EXCEPTION 'Se requiere una sesion autenticada.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_pago_id IS NULL OR p_empresa_id IS NULL OR p_cuenta_bancaria_id IS NULL THEN
+    RAISE EXCEPTION 'Pago, empresa y cuenta bancaria son obligatorios.'
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_monto IS NULL
+     OR p_monto <= 0
+     OR p_monto::text IN ('NaN', 'Infinity', '-Infinity') THEN
+    RAISE EXCEPTION 'El monto del pago debe ser un numero finito mayor que cero.'
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_metodo NOT IN ('efectivo', 'transferencia', 'deposito', 'tarjeta', 'cheque') THEN
+    RAISE EXCEPTION 'El metodo de pago no es valido.'
+      USING ERRCODE = '22023';
+  END IF;
+  IF NOT authz.es_super_admin()
+     AND NOT EXISTS (
+       SELECT 1
+         FROM authz.empresas_autorizadas() AS autorizada(empresa_id)
+        WHERE autorizada.empresa_id = p_empresa_id
+     ) THEN
+    RAISE EXCEPTION 'No tienes autorizacion para registrar pagos en esta empresa.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext(p_pago_id::text));
+
+  SELECT p.id,
+         p.empresa_id,
+         p.cuenta_bancaria_id,
+         p.monto,
+         p.referencia
+    INTO v_pago_existente,
+         v_pago_empresa,
+         v_pago_cuenta,
+         v_pago_monto,
+         v_pago_referencia
+    FROM public.pagos_recibidos p
+   WHERE p.id = p_pago_id
+   FOR UPDATE;
+  IF FOUND THEN
+    IF v_pago_empresa IS DISTINCT FROM p_empresa_id
+       OR v_pago_cuenta IS DISTINCT FROM p_cuenta_bancaria_id
+       OR v_pago_monto IS DISTINCT FROM p_monto
+       OR v_pago_referencia IS DISTINCT FROM p_referencia THEN
+      RAISE EXCEPTION 'El identificador del pago no coincide con el registro original.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    SELECT count(*)
+      INTO v_movimiento_count
+      FROM public.movimientos_bancarios m
+     WHERE m.origen_tipo = 'pago_cliente'
+       AND m.origen_id = p_pago_id;
+
+    IF v_movimiento_count <> 1 THEN
+      RAISE EXCEPTION 'El pago no tiene exactamente un movimiento bancario asociado.'
+        USING ERRCODE = 'P0001';
+    END IF;
+    IF v_movimiento_existente IS NULL THEN
+      RAISE EXCEPTION 'El movimiento bancario asociado al pago no existe.'
+        USING ERRCODE = 'P0001';
+    END IF;
+
+    SELECT m.id,
+           m.empresa_id,
+           m.cuenta_id,
+           m.monto,
+           m.referencia
+      INTO v_movimiento_existente,
+           v_movimiento_empresa,
+           v_movimiento_cuenta,
+           v_movimiento_monto,
+           v_movimiento_referencia
+      FROM public.movimientos_bancarios m
+     WHERE m.origen_tipo = 'pago_cliente'
+       AND m.origen_id = p_pago_id;
+
+    IF v_movimiento_empresa IS DISTINCT FROM p_empresa_id
+       OR v_movimiento_cuenta IS DISTINCT FROM p_cuenta_bancaria_id
+       OR v_movimiento_monto IS DISTINCT FROM p_monto
+       OR v_movimiento_referencia IS DISTINCT FROM p_referencia THEN
+      RAISE EXCEPTION 'El movimiento bancario del pago no coincide con el registro original.'
+        USING ERRCODE = 'P0001';
+    END IF;
+
+    IF p_factura_id IS NOT NULL THEN
+      SELECT COALESCE(f.saldo_pendiente, f.total)
+        INTO v_saldo_factura
+        FROM public.facturas f
+       WHERE f.id = p_factura_id
+         AND f.empresa_id = p_empresa_id;
+    END IF;
+
+    RETURN jsonb_build_object(
+      'ok', true,
+      'creado', false,
+      'pago_id', p_pago_id,
+      'movimiento_id', v_movimiento_existente,
+      'saldo_factura', v_saldo_factura
+    );
+  END IF;
+
+  SELECT c.empresa_id
+    INTO v_cuenta_empresa
+    FROM public.cuentas_bancarias c
+   WHERE c.id = p_cuenta_bancaria_id
+     AND c.activo = true
+   FOR UPDATE;
+  IF NOT FOUND OR v_cuenta_empresa <> p_empresa_id THEN
+    RAISE EXCEPTION 'La cuenta bancaria no existe, esta inactiva o no pertenece a la empresa.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF p_reserva_id IS NOT NULL THEN
+    SELECT r.empresa_id INTO v_reserva_empresa
+      FROM public.reservas r
+     WHERE r.id = p_reserva_id
+     FOR SHARE;
+    IF NOT FOUND OR v_reserva_empresa <> p_empresa_id THEN
+      RAISE EXCEPTION 'La reserva no pertenece a la empresa autorizada.'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF p_cotizacion_id IS NOT NULL THEN
+    SELECT c.empresa_id INTO v_cotizacion_empresa
+      FROM public.cotizaciones c
+     WHERE c.id = p_cotizacion_id
+     FOR SHARE;
+    IF NOT FOUND OR v_cotizacion_empresa <> p_empresa_id THEN
+      RAISE EXCEPTION 'La cotizacion no pertenece a la empresa autorizada.'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF p_emisor_id IS NOT NULL THEN
+    SELECT e.empresa_id INTO v_emisor_empresa
+      FROM public.emisores e
+     WHERE e.id = p_emisor_id
+     FOR SHARE;
+    IF NOT FOUND OR v_emisor_empresa <> p_empresa_id THEN
+      RAISE EXCEPTION 'El emisor no pertenece a la empresa autorizada.'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF p_factura_id IS NOT NULL THEN
+    SELECT f.empresa_id,
+           COALESCE(f.saldo_pendiente, f.total)
+      INTO v_factura_empresa, v_saldo
+      FROM public.facturas f
+     WHERE f.id = p_factura_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_factura_empresa <> p_empresa_id THEN
+      RAISE EXCEPTION 'La factura no existe o no pertenece a la empresa autorizada.'
+        USING ERRCODE = '42501';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.facturas f
+       WHERE f.id = p_factura_id
+         AND f.estado = 'anulada'
+    ) THEN
+      RAISE EXCEPTION 'No se pueden registrar pagos sobre una factura anulada.'
+        USING ERRCODE = '42501';
+    END IF;
+    IF v_saldo IS NULL OR v_saldo < 0 THEN
+      RAISE EXCEPTION 'La factura no tiene un saldo pendiente valido.'
+        USING ERRCODE = '22023';
+    END IF;
+    IF p_monto > v_saldo THEN
+      RAISE EXCEPTION 'El pago excede el saldo pendiente de la factura.'
+        USING ERRCODE = '22023';
+    END IF;
+    v_saldo_nuevo := GREATEST(v_saldo - p_monto, 0);
+    v_estado := CASE WHEN v_saldo_nuevo = 0 THEN 'pagada' ELSE 'parcial' END;
+  END IF;
+
+  v_pago_payload := jsonb_build_object(
+    'id', p_pago_id,
+    'numero', 'PAG-' || substr(p_pago_id::text, 1, 8),
+    'empresa_id', p_empresa_id,
+    'fecha', p_fecha,
+    'cliente_nombre', p_cliente_nombre,
+    'monto', p_monto,
+    'metodo', p_metodo,
+    'referencia', p_referencia,
+    'concepto', p_concepto,
+    'reserva_id', p_reserva_id,
+    'factura_id', p_factura_id,
+    'cotizacion_id', p_cotizacion_id,
+    'cuenta_bancaria_id', p_cuenta_bancaria_id,
+    'emisor_id', p_emisor_id,
+    'notas', p_notas
+  );
+  INSERT INTO public.pagos_recibidos
+  SELECT r.*
+    FROM jsonb_populate_record(NULL::public.pagos_recibidos, v_pago_payload) r;
+
+  v_movimiento_payload := jsonb_build_object(
+    'empresa_id', p_empresa_id,
+    'cuenta_id', p_cuenta_bancaria_id,
+    'fecha', p_fecha,
+    'tipo', 'ingreso',
+    'descripcion', COALESCE(NULLIF(btrim(p_concepto), ''), 'Pago recibido'),
+    'monto', p_monto,
+    'referencia', p_referencia,
+    'categoria', 'clientes',
+    'conciliado', false,
+    'estado', 'activo',
+    'origen_tipo', 'pago_cliente',
+    'origen_id', p_pago_id,
+    'tipo_flujo', 'OPERATIVA',
+    'factura_id', p_factura_id,
+    'cotizacion_id', p_cotizacion_id,
+    'notas', p_notas
+  );
+  INSERT INTO public.movimientos_bancarios
+  SELECT r.*
+    FROM jsonb_populate_record(NULL::public.movimientos_bancarios, v_movimiento_payload) r
+  RETURNING id INTO v_movimiento_existente;
+
+  IF p_factura_id IS NOT NULL THEN
+    UPDATE public.facturas
+       SET saldo_pendiente = v_saldo_nuevo,
+           anticipo_aplicado = COALESCE(anticipo_aplicado, 0) + p_monto,
+           fecha_pago = p_fecha::timestamp,
+           estado = v_estado
+     WHERE id = p_factura_id
+       AND empresa_id = p_empresa_id
+       AND estado <> 'anulada';
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'creado', true,
+    'pago_id', p_pago_id,
+    'movimiento_id', v_movimiento_existente,
+    'saldo_factura', v_saldo_nuevo
+  );
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION public.api_registrar_pago_recibido(
+  p_pago_id uuid,
+  p_empresa_id uuid,
+  p_fecha date,
+  p_cliente_nombre text,
+  p_monto numeric,
+  p_metodo text,
+  p_referencia text,
+  p_concepto text,
+  p_reserva_id uuid,
+  p_factura_id uuid,
+  p_cotizacion_id uuid,
+  p_cuenta_bancaria_id uuid,
+  p_emisor_id uuid,
+  p_notas text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, authz, financial_private, pg_temp
+AS $$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Se requiere una sesion autenticada.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_empresa_id IS NULL THEN
+    RAISE EXCEPTION 'La empresa es obligatoria.'
+      USING ERRCODE = '22023';
+  END IF;
+  IF NOT authz.es_super_admin()
+     AND NOT EXISTS (
+       SELECT 1
+         FROM authz.empresas_autorizadas() AS autorizada(empresa_id)
+        WHERE autorizada.empresa_id = p_empresa_id
+     ) THEN
+    RAISE EXCEPTION 'No tienes autorizacion para registrar pagos en esta empresa.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  RETURN financial_private.api_registrar_pago_recibido(
+    p_pago_id, p_empresa_id, p_fecha, p_cliente_nombre, p_monto,
+    p_metodo, p_referencia, p_concepto, p_reserva_id, p_factura_id,
+    p_cotizacion_id, p_cuenta_bancaria_id, p_emisor_id, p_notas
+  );
+END;
+$$;
+
+ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
+  OWNER TO financial_executor;
+ALTER FUNCTION public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
+  OWNER TO financial_executor;
+
+REVOKE ALL ON FUNCTION financial_private.api_registrar_pago_recibido(
+  uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION financial_private.api_registrar_pago_recibido(
+  uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
+) TO financial_executor;
+
+REVOKE ALL ON FUNCTION public.api_registrar_pago_recibido(
+  uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.api_registrar_pago_recibido(
+  uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
+) TO authenticated;
 
 DO $$
 BEGIN
@@ -573,9 +951,19 @@ BEGIN
      OR has_table_privilege('authenticated', 'public.facturas', 'DELETE') THEN
     RAISE EXCEPTION 'La escritura directa de facturas sigue habilitada para authenticated.';
   END IF;
+  IF has_table_privilege('authenticated', 'public.pagos_recibidos', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.pagos_recibidos', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.pagos_recibidos', 'DELETE')
+     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'DELETE') THEN
+    RAISE EXCEPTION 'La escritura directa de pagos o movimientos sigue habilitada para authenticated.';
+  END IF;
 
   IF has_function_privilege('anon', 'public.api_guardar_factura(jsonb,uuid)', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.api_cambiar_estado_factura(uuid,text)', 'EXECUTE') THEN
+     OR has_function_privilege('anon', 'public.api_cambiar_estado_factura(uuid,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'financial_private.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'anon no debe poder ejecutar las RPC de facturas.';
   END IF;
 END;
