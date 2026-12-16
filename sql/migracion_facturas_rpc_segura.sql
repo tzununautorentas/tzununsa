@@ -8,8 +8,26 @@ BEGIN
      OR to_regclass('public.emisores') IS NULL
      OR to_regclass('public.clientes') IS NULL
      OR to_regclass('public.reservas') IS NULL
-     OR to_regclass('public.cotizaciones') IS NULL THEN
+     OR to_regclass('public.cotizaciones') IS NULL
+     OR to_regclass('public.pagos_recibidos') IS NULL
+     OR to_regclass('public.movimientos_bancarios') IS NULL THEN
     RAISE EXCEPTION 'No se puede instalar la API de facturas: falta una tabla requerida.';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'pagos_recibidos'
+       AND column_name = 'factura_id'
+  ) OR NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'movimientos_bancarios'
+       AND column_name = 'factura_id'
+  ) THEN
+    RAISE EXCEPTION 'No se puede instalar la API de facturas: faltan las referencias factura_id requeridas.';
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'financial_executor') THEN
@@ -52,6 +70,7 @@ GRANT EXECUTE ON FUNCTION authz.es_super_admin() TO financial_executor;
 GRANT SELECT ON TABLE public.empresas, public.emisores, public.clientes,
   public.reservas, public.cotizaciones TO financial_executor;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.facturas TO financial_executor;
+GRANT SELECT ON TABLE public.pagos_recibidos, public.movimientos_bancarios TO financial_executor;
 
 -- authenticated conserva lectura, pero toda escritura de facturas requiere RPC.
 REVOKE INSERT, UPDATE, DELETE ON TABLE public.facturas FROM PUBLIC, anon, authenticated;
@@ -244,8 +263,8 @@ BEGIN
   END IF;
 
   IF p_factura_id IS NULL THEN
-    IF v_estado NOT IN ('borrador', 'certificada', 'anulada') THEN
-      RAISE EXCEPTION 'El estado inicial solicitado no esta permitido.'
+    IF v_estado NOT IN ('borrador', 'certificada') THEN
+      RAISE EXCEPTION 'El estado inicial solicitado no esta permitido. Las anulaciones deben usar api_cambiar_estado_factura.'
         USING ERRCODE = '42501';
     END IF;
 
@@ -427,13 +446,27 @@ BEGIN
     RAISE EXCEPTION 'El estado actual de la factura no permite anularla.'
       USING ERRCODE = '42501';
   END IF;
+  IF p_estado = 'anulada'
+     AND EXISTS (
+       SELECT 1
+         FROM public.pagos_recibidos p
+        WHERE p.factura_id = p_factura_id
+     ) THEN
+    RAISE EXCEPTION 'No se puede anular la factura: existen pagos recibidos asociados.'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_estado = 'anulada'
+     AND EXISTS (
+       SELECT 1
+         FROM public.movimientos_bancarios m
+        WHERE m.factura_id = p_factura_id
+     ) THEN
+    RAISE EXCEPTION 'No se puede anular la factura: existen movimientos bancarios asociados.'
+      USING ERRCODE = '42501';
+  END IF;
 
   UPDATE public.facturas
-     SET estado = p_estado,
-         saldo_pendiente = CASE
-           WHEN p_estado = 'anulada' THEN 0
-           ELSE saldo_pendiente
-         END
+     SET estado = p_estado
    WHERE id = p_factura_id
      AND empresa_id = v_empresa_id;
 
@@ -461,18 +494,29 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-  IF current_user = 'financial_executor' THEN
-    RETURN NEW;
-  END IF;
-
   IF TG_OP = 'UPDATE'
      AND (
        OLD.saldo_pendiente IS DISTINCT FROM NEW.saldo_pendiente
        OR OLD.anticipo_aplicado IS DISTINCT FROM NEW.anticipo_aplicado
        OR OLD.fecha_pago IS DISTINCT FROM NEW.fecha_pago
-       OR (NEW.estado IN ('pagada', 'parcial') AND OLD.estado IS DISTINCT FROM NEW.estado)
-     ) THEN
-    RAISE EXCEPTION 'Los saldos, fechas y estados de pago solo pueden actualizarse por el registro real de pagos.'
+       OR NEW.estado IN ('pagada', 'parcial')
+       OR OLD.estado IN ('pagada', 'parcial')
+     )
+     AND COALESCE(
+       NULLIF(current_setting('app.factura_pago_real', true), ''),
+       'false'
+     ) <> 'true' THEN
+    RAISE EXCEPTION 'Los saldos, fechas y estados de pago solo pueden actualizarse por el procedimiento real de registro de pagos.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF TG_OP = 'INSERT'
+     AND NEW.estado IN ('pagada', 'parcial')
+     AND COALESCE(
+       NULLIF(current_setting('app.factura_pago_real', true), ''),
+       'false'
+     ) <> 'true' THEN
+    RAISE EXCEPTION 'Los estados pagada y parcial solo pueden establecerse por el procedimiento real de registro de pagos.'
       USING ERRCODE = '42501';
   END IF;
 

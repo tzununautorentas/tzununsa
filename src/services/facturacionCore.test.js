@@ -88,7 +88,12 @@ test("la migración define las RPC protegidas y excluye columnas de pago", async
   assert.match(migration, /authz\.empresas_autorizadas\(\)/);
   assert.match(migration, /REVOKE INSERT, UPDATE, DELETE ON TABLE public\.facturas FROM PUBLIC, anon, authenticated/);
   assert.doesNotMatch(migration, /SET\s+(?:saldo_pendiente|anticipo_aplicado|fecha_pago)\s*=/i);
+  assert.doesNotMatch(migration, /saldo_pendiente\s*=\s*CASE/i);
   assert.match(migration, /pagada.*parcial|parcial.*pagada/i);
   assert.match(migration, /trg_proteger_campos_pago_factura/);
-  assert.match(migration, /solo pueden actualizarse por el registro real de pagos/i);
+  assert.match(migration, /solo pueden actualizarse por el procedimiento real/i);
+  assert.match(migration, /existen pagos recibidos asociados/);
+  assert.match(migration, /existen movimientos bancarios asociados/);
+  assert.doesNotMatch(migration, /IF\s+current_user\s*=\s*'financial_executor'/i);
+  assert.match(migration, /app\.factura_pago_real/);
 });
