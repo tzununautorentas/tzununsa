@@ -939,7 +939,7 @@ function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToa
       const payload = {
         // Campos de texto — se envían tal cual
         empresa_id:           empId,
-        numero:               f.numero || null
+        numero:               f.numero || null,
         tipo:                 f.tipo                 || 'renta',
         estado:               f.estado               || 'borrador',
         fecha:                fecha(f.fecha)         || today(),
