@@ -93,7 +93,7 @@ function PanelEmpresa({ emp, setEmp, guardarEmp, saving, puedeEditar }) {
             <Fld label="TELÉFONO"><input style={S.inp} value={emp.telefono || ""} onChange={e => se("telefono", e.target.value)} placeholder="+502 0000-0000" disabled={!puedeEditar} /></Fld>
           </div>
           <Fld label="EMAIL"><input style={S.inp} value={emp.email || ""} onChange={e => se("email", e.target.value)} placeholder="contacto@empresa.com" disabled={!puedeEditar} /></Fld>
-          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="Direcci?n fiscal o comercial" disabled={!puedeEditar} /></Fld>
+          <Fld label="DIRECCIÓN"><input style={S.inp} value={emp.direccion || ""} onChange={e => se("direccion", e.target.value)} placeholder="Dirección fiscal o comercial" disabled={!puedeEditar} /></Fld>
           <Fld label="ESLOGAN"><input style={S.inp} value={emp.eslogan || ""} onChange={e => se("eslogan", e.target.value)} placeholder="Servicios de Movilidad Corporativa" disabled={!puedeEditar} /></Fld>
           {puedeEditar ? <button onClick={guardarEmp} disabled={saving} style={{ ...S.btn("primary"), width: "100%" }}>
             {saving ? "Guardando..." : "Guardar cambios"}
@@ -811,7 +811,7 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
     }
 
     setLoading(true);
-    api(`/empresas?select=id,regimen_tributario,tasa_impuesto,tasa_iva,tasa_cambio&id=eq.${encodeURIComponent(empId)}&limit=1`)
+    api(`/empresas?select=id,regimen_tributario,tasa_impuesto,tasa_iva,tasa_cambio,tasa_eur&id=eq.${encodeURIComponent(empId)}&limit=1`)
       .then(filas => {
         const empresa = Array.isArray(filas) ? filas[0] : null;
         if (!empresa || String(empresa.id) !== String(empId)) {
@@ -829,6 +829,7 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
           tasaImpuesto: tasaImpuestoInicial == null ? "" : String(tasaImpuestoInicial),
           tasaIva: empresa.tasa_iva == null ? "" : String(empresa.tasa_iva),
           tasaCambio: empresa.tasa_cambio == null ? "" : String(empresa.tasa_cambio),
+          tasaEur: empresa.tasa_eur == null ? "" : String(empresa.tasa_eur),
         });
       })
       .catch(err => {
@@ -874,6 +875,11 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
       setError("La tasa de cambio debe ser mayor que cero.");
       return;
     }
+    const tasaEur = Number(fiscal.tasaEur);
+    if (!Number.isFinite(tasaEur) || tasaEur <= 0) {
+      setError("La tasa EUR debe ser mayor que cero.");
+      return;
+    }
 
     setSaving(true);
     setError("");
@@ -886,6 +892,7 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
           tasa_impuesto: tasaImpuesto,
           tasa_iva: tasaIva,
           tasa_cambio: tasaCambio,
+          tasa_eur: tasaEur,
         }),
       });
       const actualizada = Array.isArray(filas) ? filas[0] : null;
@@ -931,6 +938,10 @@ function PanelImpuestos({ empId, showToast, puedeEditarImpuestos }) {
           <span style={{ color: T.sub }}>1 USD =</span>
           <span style={{ fontWeight: 800, color: T.acc }}>Q {fmt(Number(fiscal.tasaCambio) || 0)}</span>
         </div>
+        <label style={{ ...S.lbl, marginTop: 12 }}>GTQ por 1 EUR</label>
+        <input style={{ ...S.inp, fontSize: 20, fontWeight: 700, color: T.acc }}
+          type="number" step="0.01" min="0.01" value={fiscal.tasaEur}
+          onChange={e => cambiarCampo("tasaEur", e.target.value)} disabled={!puedeEditarImpuestos || saving} />
       </div>
       <div style={S.card}>
         <div style={{ fontSize: 13, fontWeight: 700, color: T.acc, marginBottom: 14 }}>Régimen Tributario Real</div>
