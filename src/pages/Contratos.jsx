@@ -294,7 +294,7 @@ const EF = {
   reserva_id: '', cotizacion_id: '',
 };
 
-const genNumero = () => 'CONT-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-5);
+const genNumero = () => `CONT-${new Date().getFullYear()}-${globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 // ─── Componente Firma Digital (Canvas) ───────────────────────────
 function FirmaDigital({ valor, onChange, label }) {
   const canvasRef = useRef(null);
