@@ -295,6 +295,9 @@ export async function getPermisosEnEmpresa(empId) {
   if (!Array.isArray(roles) || !roles[0]) {
     throw new Error("No se encontró el rol activo de la empresa seleccionada.");
   }
+   // El rol super_admin tiene acceso completo en la interfaz aunque su JSON
+  // permisos esté vacío. La autorización efectiva de datos sigue en RLS.
+  if (roles[0].nombre === "super_admin") return { todo: true };
   const permisos = roles[0].permisos;
   return permisos && typeof permisos === "object" && !Array.isArray(permisos) ? permisos : {};
 }
