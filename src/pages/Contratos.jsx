@@ -5,7 +5,7 @@
 // Auto-fill desde: Reservas, Cotizaciones, Clientes, Vehículos
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, siguienteNumero } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api } from '../config.js';
 import { Spinner, Empty, Fld, Badge, Paginador, Buscador, generarPDFEditable } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 
@@ -294,6 +294,7 @@ const EF = {
   reserva_id: '', cotizacion_id: '',
 };
 
+const genNumero = () => `CONT-${new Date().getFullYear()}-${globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 // ─── Componente Firma Digital (Canvas) ───────────────────────────
 function FirmaDigital({ valor, onChange, label }) {
   const canvasRef = useRef(null);
@@ -843,7 +844,7 @@ const generarPDFContrato = async (contrato, empId, showToast) => {
 // FORMULARIO MULTI-PASO
 // ═══════════════════════════════════════════════════════════════════
 function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToast }) {
-  const [f, setF]           = useState(initial ? { ...EF, ...initial } : { ...EF, numero: '' });
+  const [f, setF] = useState(initial ? { ...EF, ...initial } : { ...EF, numero: genNumero() });
   const [paso, setPaso]     = useState(1);
   const [saving, setSaving] = useState(false);
   const [vehiculos, setVehiculos] = useState([]);
@@ -934,11 +935,11 @@ function FormContrato({ initial, empId, empresaNombre, onSave, onCancel, showToa
     const uuid  = (v) => (v && String(v).trim().length > 8 ? v : null);
     const fecha = (v) => (v && String(v).trim().length >= 8 ? v : null);
     try {
-      const numeroContrato = initial?.id ? (f.numero || null) : await siguienteNumero('contratos', empId);
+
       const payload = {
         // Campos de texto — se envían tal cual
         empresa_id:           empId,
-        numero:               numeroContrato,
+        numero:               f.numero || null,
         tipo:                 f.tipo                 || 'renta',
         estado:               f.estado               || 'borrador',
         fecha:                fecha(f.fecha)         || today(),
