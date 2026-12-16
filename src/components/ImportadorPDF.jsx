@@ -4,7 +4,8 @@
 //  - Texto con numero de autorizacion, serie, correlativo y NIT (best-effort)
 // Se guarda en la factura como qr_imagen (dataURL) y los campos detectados.
 import React, { useState, useRef } from 'react';
-import { T, S, fmt, api } from '../config.js';
+import { T, S, fmt, api, rpc } from '../config.js';
+import { guardarFactura } from '../services/facturacionCore.js';
 
 const cargarPdfJS = () => new Promise((resolve, reject) => {
   if (window.pdfjsLib) { resolve(window.pdfjsLib); return; }
@@ -185,22 +186,16 @@ export default function ImportadorPDF({ empId, emisores = [], userEmail = '', sh
         estado: Number(form.tasa_iva) === 5 ? 'certificada' : 'certificada',
         notas: `Importado desde PDF FEL SAT — ${nombre} — ${qr ? 'QR extraido del PDF' : ''}`,
       };
-      // ¿Existe ya por numero de autorizacion? → actualiza (solo QR + enriquecer).
+      // No se modifica una factura existente desde el importador PDF.
       let duplicado = null;
       if (form.numero_autorizacion) {
         const ex = await api(`/facturas?empresa_id=eq.${empId}&numero_autorizacion=eq.${encodeURIComponent(form.numero_autorizacion)}&select=id&limit=1`).catch(() => []);
         duplicado = Array.isArray(ex) && ex.length ? ex[0] : null;
       }
       if (duplicado) {
-        await api(`/facturas?id=eq.${duplicado.id}`, { method: 'PATCH', body: JSON.stringify({ qr_imagen: qr }) });
-        showToast('QR actualizado en la factura existente');
-        onImportado?.();
+        showToast('La factura ya existe; no se modificó desde el importador PDF.');
       } else {
-        await api('/facturas', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-          extraHeaders: { Prefer: 'return=minimal' },
-        });
+        await guardarFactura(rpc, payload);
         showToast('Factura importada desde PDF con su QR');
         onImportado?.();
       }
