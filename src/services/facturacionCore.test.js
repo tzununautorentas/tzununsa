@@ -95,5 +95,8 @@ test("la migración define las RPC protegidas y excluye columnas de pago", async
   assert.match(migration, /existen pagos recibidos asociados/);
   assert.match(migration, /existen movimientos bancarios asociados/);
   assert.doesNotMatch(migration, /IF\s+current_user\s*=\s*'financial_executor'/i);
-  assert.match(migration, /app\.factura_pago_real/);
+  assert.doesNotMatch(migration, /app\.factura_pago_real|set_config\s*\(|current_setting\s*\(/i);
+  assert.match(migration, /current_user\s*<>?\s*'financial_executor'/i);
+  assert.match(migration, /api_registrar_pago_recibido/);
+  assert.match(migration, /SECURITY DEFINER/i);
 });

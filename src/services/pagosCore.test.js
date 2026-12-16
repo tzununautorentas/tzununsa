@@ -75,6 +75,18 @@ test("acepta creado=true y devuelve el resultado transaccional", async () => {
   assert.equal(resultado, respuesta);
 });
 
+test("la protección de factura usa el owner confiable y no GUC manipulables", async () => {
+  const migration = await readFile(
+    new URL("../../sql/migracion_facturas_rpc_segura.sql", import.meta.url),
+    "utf8"
+  );
+  assert.match(migration, /api_registrar_pago_recibido/);
+  assert.match(migration, /ALTER FUNCTION %s OWNER TO financial_executor/);
+  assert.match(migration, /trg_proteger_campos_pago_factura/);
+  assert.match(migration, /current_user\s*<>?\s*'financial_executor'/i);
+  assert.doesNotMatch(migration, /app\.factura_pago_real|set_config\s*\(|current_setting\s*\(/i);
+});
+
 test("acepta creado=false como respuesta idempotente sin duplicar", async () => {
   const respuesta = {
     creado: false,

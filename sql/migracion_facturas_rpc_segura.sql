@@ -2,6 +2,9 @@
 -- Esta migracion es DDL; no actualiza ni elimina registros existentes.
 
 DO $$
+DECLARE
+  v_count bigint;
+  v_bad bigint;
 BEGIN
   IF to_regclass('public.facturas') IS NULL
      OR to_regclass('public.empresas') IS NULL
@@ -50,6 +53,23 @@ BEGIN
      WHERE r.rolname = 'financial_executor'
   ) THEN
     RAISE EXCEPTION 'financial_executor no debe tener membresias de rol.';
+  END IF;
+
+  SELECT count(*), count(*) FILTER (
+    WHERE NOT p.prosecdef
+       OR pg_get_functiondef(p.oid) NOT ILIKE '%SET search_path%'
+  )
+    INTO v_count, v_bad
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public'
+     AND p.proname = 'api_registrar_pago_recibido';
+
+  IF v_count = 0 THEN
+    RAISE EXCEPTION 'No se puede instalar la proteccion de pagos: falta api_registrar_pago_recibido.';
+  END IF;
+  IF v_bad <> 0 THEN
+    RAISE EXCEPTION 'api_registrar_pago_recibido debe ser SECURITY DEFINER.';
   END IF;
 END;
 $$;
@@ -490,7 +510,6 @@ GRANT EXECUTE ON FUNCTION public.api_cambiar_estado_factura(uuid, text) TO authe
 CREATE OR REPLACE FUNCTION public.trg_proteger_campos_pago_factura()
 RETURNS trigger
 LANGUAGE plpgsql
-SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
@@ -502,20 +521,14 @@ BEGIN
        OR NEW.estado IN ('pagada', 'parcial')
        OR OLD.estado IN ('pagada', 'parcial')
      )
-     AND COALESCE(
-       NULLIF(current_setting('app.factura_pago_real', true), ''),
-       'false'
-     ) <> 'true' THEN
+     AND current_user <> 'financial_executor' THEN
     RAISE EXCEPTION 'Los saldos, fechas y estados de pago solo pueden actualizarse por el procedimiento real de registro de pagos.'
       USING ERRCODE = '42501';
   END IF;
 
   IF TG_OP = 'INSERT'
      AND NEW.estado IN ('pagada', 'parcial')
-     AND COALESCE(
-       NULLIF(current_setting('app.factura_pago_real', true), ''),
-       'false'
-     ) <> 'true' THEN
+     AND current_user <> 'financial_executor' THEN
     RAISE EXCEPTION 'Los estados pagada y parcial solo pueden establecerse por el procedimiento real de registro de pagos.'
       USING ERRCODE = '42501';
   END IF;
@@ -532,6 +545,26 @@ CREATE TRIGGER trg_proteger_campos_pago_factura
   BEFORE INSERT OR UPDATE ON public.facturas
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_proteger_campos_pago_factura();
+
+-- La RPC real de pagos pasa a ser una operacion SECURITY DEFINER confiable.
+-- Su owner determina el contexto de current_user del trigger y evita GUC manipulables.
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT p.oid
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'api_registrar_pago_recibido'
+  LOOP
+    EXECUTE format('ALTER FUNCTION %s OWNER TO financial_executor', r.oid::regprocedure);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', r.oid::regprocedure);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.oid::regprocedure);
+  END LOOP;
+END;
+$$;
 
 DO $$
 BEGIN
