@@ -4,7 +4,7 @@
 // Tabla: facturas (confirmada en Supabase)
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, dbDel, today, api, TIPOS_SERVICIO, siguienteNumero } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, today, api, TIPOS_SERVICIO, siguienteNumero } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, BuscadorCliente, Paginador, Buscador, generarPDF } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
 import ImportadorSAT from '../components/ImportadorSAT.jsx';
@@ -525,18 +525,6 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
       showToast('Error al guardar: ' + e.message, 'err');
     } finally {
       setSaving(false);
-    }
-  };
-
-  // ─── Eliminar ─────────────────────────────────────────────────
-  const del = async (id) => {
-    if (!confirm('Eliminar esta factura?')) return;
-    try {
-      await api(`/facturas?id=eq.${id}`, { method: 'DELETE' });
-      showToast('Factura eliminada');
-      reload();
-    } catch (e) {
-      showToast('Error al eliminar: ' + e.message, 'err');
     }
   };
 
@@ -1067,12 +1055,6 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
                       style={{ ...S.btn("ghost"), padding: "3px 7px", fontSize: 10 }}>
                       Editar
                     </button>
-                    {r.estado === 'borrador' && (
-                      <button onClick={() => del(r.id)}
-                        style={{ ...S.btn("danger"), padding: "3px 7px", fontSize: 10 }}>
-                        Eliminar
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>
