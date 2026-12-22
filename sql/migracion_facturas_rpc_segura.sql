@@ -38,7 +38,7 @@ BEGIN
        AND table_name = 'cuentas_bancarias'
        AND column_name = 'activa'
   ) THEN
-    RAISE EXCEPTION 'No se puede instalar la API de pagos: falta cuentas_bancarias.activo.';
+    RAISE EXCEPTION 'No se puede instalar la API de pagos: falta cuentas_bancarias.activa.';
   END IF;
 
   IF EXISTS (
@@ -73,6 +73,9 @@ BEGIN
         ('movimientos_bancarios','factura_id'),
         ('movimientos_bancarios','cotizacion_id'),
         ('movimientos_bancarios','created_at'),
+        ('emisores','notas'),
+        ('reservas','notas'),
+        ('cotizaciones','notas'),
         ('facturas','id'),
         ('facturas','empresa_id'),
         ('facturas','estado'),
@@ -147,6 +150,9 @@ GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO financial_executor;
 GRANT EXECUTE ON FUNCTION authz.es_super_admin() TO financial_executor;
 GRANT SELECT ON TABLE public.empresas, public.emisores, public.clientes,
   public.reservas, public.cotizaciones TO financial_executor;
+-- Los SELECT ... FOR SHARE requieren UPDATE en al menos una columna.
+-- Se concede solo sobre notas; las políticas RLS siguen limitando filas.
+GRANT UPDATE (notas) ON TABLE public.emisores, public.reservas, public.cotizaciones TO financial_executor;
 GRANT SELECT, UPDATE ON TABLE public.cuentas_bancarias TO financial_executor;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.pagos_recibidos TO financial_executor;
 GRANT SELECT, INSERT ON TABLE public.movimientos_bancarios TO financial_executor;
@@ -177,6 +183,17 @@ CREATE POLICY fase42_executor_emisores_select ON public.emisores
     empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
     OR (SELECT authz.es_super_admin())
   );
+DROP POLICY IF EXISTS fase42_executor_emisores_update ON public.emisores;
+CREATE POLICY fase42_executor_emisores_update ON public.emisores
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
 
 DROP POLICY IF EXISTS fase42_executor_reservas_select ON public.reservas;
 CREATE POLICY fase42_executor_reservas_select ON public.reservas
@@ -185,11 +202,33 @@ CREATE POLICY fase42_executor_reservas_select ON public.reservas
     empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
     OR (SELECT authz.es_super_admin())
   );
+DROP POLICY IF EXISTS fase42_executor_reservas_update ON public.reservas;
+CREATE POLICY fase42_executor_reservas_update ON public.reservas
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
 
 DROP POLICY IF EXISTS fase42_executor_cotizaciones_select ON public.cotizaciones;
 CREATE POLICY fase42_executor_cotizaciones_select ON public.cotizaciones
   FOR SELECT TO financial_executor
   USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_cotizaciones_update ON public.cotizaciones;
+CREATE POLICY fase42_executor_cotizaciones_update ON public.cotizaciones
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
     empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
     OR (SELECT authz.es_super_admin())
   );
