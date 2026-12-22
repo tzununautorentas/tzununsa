@@ -224,10 +224,19 @@ BEGIN
   IF EXISTS (
     SELECT 1
       FROM pg_auth_members m
-      JOIN pg_roles r ON r.oid IN (m.roleid, m.member)
-     WHERE r.rolname = 'financial_executor'
+      JOIN pg_roles granted_role ON granted_role.oid = m.roleid
+      JOIN pg_roles member_role ON member_role.oid = m.member
+     WHERE member_role.rolname = 'financial_executor'
+        OR (
+          granted_role.rolname = 'financial_executor'
+          AND (
+            member_role.rolname <> 'postgres'
+            OR m.inherit_option
+            OR m.set_option
+          )
+        )
   ) THEN
-    RAISE EXCEPTION 'financial_executor no debe tener membresias de rol.';
+    RAISE EXCEPTION 'financial_executor no debe pertenecer a otros roles ni permitir herencia o SET ROLE a miembros no administrativos.';
   END IF;
 END;
 $$;
