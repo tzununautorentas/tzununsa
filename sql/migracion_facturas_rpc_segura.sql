@@ -105,7 +105,7 @@ BEGIN
      WHERE rolname = 'financial_executor'
        AND (rolcanlogin OR rolinherit OR rolbypassrls OR rolsuper OR rolcreatedb OR rolcreaterole)
   ) THEN
-    RAISE EXCEPTION 'financial_executor debe ser NOLOGIN, NOINHERIT, BYPASSRLS y no administrativo.';
+    RAISE EXCEPTION 'financial_executor debe ser NOLOGIN, NOINHERIT, NOBYPASSRLS y no administrativo.';
   END IF;
 
   IF EXISTS (
