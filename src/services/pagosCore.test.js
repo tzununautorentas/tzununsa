@@ -100,6 +100,15 @@ test("la protección de factura usa el owner confiable y no GUC manipulables", a
   assert.match(migration, /v_movimiento_monto IS DISTINCT FROM p_monto/i);
   assert.match(migration, /p_monto::text IN \('NaN', 'Infinity', '-Infinity'\)/i);
   assert.doesNotMatch(migration, /'movimiento_id',\s*NULL/i);
+  assert.match(migration, /p_metodo IS NULL/i);
+  assert.match(migration, /p_fecha IS NULL OR NULLIF\(btrim\(p_cliente_nombre\), ''\) IS NULL/i);
+  assert.match(migration, /p_estado IS NULL OR p_estado NOT IN/i);
+  assert.match(migration, /v_pago_fecha IS DISTINCT FROM p_fecha/i);
+  assert.match(migration, /v_pago_cliente_nombre IS DISTINCT FROM p_cliente_nombre/i);
+  assert.match(migration, /v_pago_metodo IS DISTINCT FROM p_metodo/i);
+  assert.match(migration, /v_pago_factura IS DISTINCT FROM p_factura_id/i);
+  assert.match(migration, /v_movimiento_tipo IS DISTINCT FROM 'ingreso'/i);
+  assert.match(migration, /IF NOT FOUND OR v_movimiento_existente IS NULL THEN/i);
 });
 
 test("acepta creado=false como respuesta idempotente sin duplicar", async () => {
