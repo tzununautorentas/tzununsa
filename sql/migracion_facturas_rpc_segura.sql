@@ -51,6 +51,13 @@ BEGIN
         ('pagos_recibidos','monto'),
         ('pagos_recibidos','metodo'),
         ('pagos_recibidos','cuenta_bancaria_id'),
+        ('pagos_recibidos','referencia'),
+        ('pagos_recibidos','concepto'),
+        ('pagos_recibidos','reserva_id'),
+        ('pagos_recibidos','factura_id'),
+        ('pagos_recibidos','cotizacion_id'),
+        ('pagos_recibidos','emisor_id'),
+        ('pagos_recibidos','notas'),
         ('movimientos_bancarios','id'),
         ('movimientos_bancarios','empresa_id'),
         ('movimientos_bancarios','cuenta_id'),
@@ -58,6 +65,11 @@ BEGIN
         ('movimientos_bancarios','tipo'),
         ('movimientos_bancarios','descripcion'),
         ('movimientos_bancarios','monto'),
+        ('movimientos_bancarios','referencia'),
+        ('movimientos_bancarios','origen_tipo'),
+        ('movimientos_bancarios','origen_id'),
+        ('movimientos_bancarios','factura_id'),
+        ('movimientos_bancarios','cotizacion_id'),
         ('facturas','id'),
         ('facturas','empresa_id'),
         ('facturas','estado'),
@@ -460,7 +472,7 @@ BEGIN
     RAISE EXCEPTION 'Se requiere una sesion autenticada.'
       USING ERRCODE = '42501';
   END IF;
-  IF p_factura_id IS NULL OR p_estado NOT IN ('emitida', 'anulada') THEN
+  IF p_factura_id IS NULL OR p_estado IS NULL OR p_estado NOT IN ('emitida', 'anulada') THEN
     RAISE EXCEPTION 'Solo se permite emitir o anular una factura.'
       USING ERRCODE = '22023';
   END IF;
@@ -611,11 +623,23 @@ DECLARE
   v_pago_cuenta uuid;
   v_pago_monto numeric;
   v_pago_referencia text;
+  v_pago_fecha date;
+  v_pago_cliente_nombre text;
+  v_pago_metodo text;
+  v_pago_concepto text;
+  v_pago_reserva uuid;
+  v_pago_factura uuid;
+  v_pago_cotizacion uuid;
+  v_pago_emisor uuid;
+  v_pago_notas text;
   v_movimiento_count bigint;
   v_movimiento_empresa uuid;
   v_movimiento_cuenta uuid;
   v_movimiento_monto numeric;
   v_movimiento_referencia text;
+  v_movimiento_tipo text;
+  v_movimiento_factura uuid;
+  v_movimiento_cotizacion uuid;
   v_saldo_factura numeric;
   v_movimiento_existente uuid;
   v_cuenta_empresa uuid;
@@ -638,13 +662,17 @@ BEGIN
     RAISE EXCEPTION 'Pago, empresa y cuenta bancaria son obligatorios.'
       USING ERRCODE = '22023';
   END IF;
+  IF p_fecha IS NULL OR NULLIF(btrim(p_cliente_nombre), '') IS NULL THEN
+    RAISE EXCEPTION 'La fecha y el nombre del cliente son obligatorios.'
+      USING ERRCODE = '22023';
+  END IF;
   IF p_monto IS NULL
      OR p_monto <= 0
      OR p_monto::text IN ('NaN', 'Infinity', '-Infinity') THEN
     RAISE EXCEPTION 'El monto del pago debe ser un numero finito mayor que cero.'
       USING ERRCODE = '22023';
   END IF;
-  IF p_metodo NOT IN ('efectivo', 'transferencia', 'deposito', 'tarjeta', 'cheque') THEN
+  IF p_metodo IS NULL OR p_metodo NOT IN ('efectivo', 'transferencia', 'deposito', 'tarjeta', 'cheque') THEN
     RAISE EXCEPTION 'El metodo de pago no es valido.'
       USING ERRCODE = '22023';
   END IF;
@@ -664,12 +692,30 @@ BEGIN
          p.empresa_id,
          p.cuenta_bancaria_id,
          p.monto,
-         p.referencia
+         p.referencia,
+         p.fecha,
+         p.cliente_nombre,
+         p.metodo,
+         p.concepto,
+         p.reserva_id,
+         p.factura_id,
+         p.cotizacion_id,
+         p.emisor_id,
+         p.notas
     INTO v_pago_existente,
          v_pago_empresa,
          v_pago_cuenta,
          v_pago_monto,
-         v_pago_referencia
+         v_pago_referencia,
+         v_pago_fecha,
+         v_pago_cliente_nombre,
+         v_pago_metodo,
+         v_pago_concepto,
+         v_pago_reserva,
+         v_pago_factura,
+         v_pago_cotizacion,
+         v_pago_emisor,
+         v_pago_notas
     FROM public.pagos_recibidos p
    WHERE p.id = p_pago_id
    FOR UPDATE;
@@ -677,7 +723,16 @@ BEGIN
     IF v_pago_empresa IS DISTINCT FROM p_empresa_id
        OR v_pago_cuenta IS DISTINCT FROM p_cuenta_bancaria_id
        OR v_pago_monto IS DISTINCT FROM p_monto
-       OR v_pago_referencia IS DISTINCT FROM p_referencia THEN
+       OR v_pago_referencia IS DISTINCT FROM p_referencia
+       OR v_pago_fecha IS DISTINCT FROM p_fecha
+       OR v_pago_cliente_nombre IS DISTINCT FROM p_cliente_nombre
+       OR v_pago_metodo IS DISTINCT FROM p_metodo
+       OR v_pago_concepto IS DISTINCT FROM p_concepto
+       OR v_pago_reserva IS DISTINCT FROM p_reserva_id
+       OR v_pago_factura IS DISTINCT FROM p_factura_id
+       OR v_pago_cotizacion IS DISTINCT FROM p_cotizacion_id
+       OR v_pago_emisor IS DISTINCT FROM p_emisor_id
+       OR v_pago_notas IS DISTINCT FROM p_notas THEN
       RAISE EXCEPTION 'El identificador del pago no coincide con el registro original.'
         USING ERRCODE = '42501';
     END IF;
@@ -692,29 +747,38 @@ BEGIN
       RAISE EXCEPTION 'El pago no tiene exactamente un movimiento bancario asociado.'
         USING ERRCODE = 'P0001';
     END IF;
-    IF v_movimiento_existente IS NULL THEN
-      RAISE EXCEPTION 'El movimiento bancario asociado al pago no existe.'
-        USING ERRCODE = 'P0001';
-    END IF;
-
     SELECT m.id,
            m.empresa_id,
            m.cuenta_id,
            m.monto,
-           m.referencia
+           m.referencia,
+           m.tipo,
+           m.factura_id,
+           m.cotizacion_id
       INTO v_movimiento_existente,
            v_movimiento_empresa,
            v_movimiento_cuenta,
            v_movimiento_monto,
-           v_movimiento_referencia
+           v_movimiento_referencia,
+           v_movimiento_tipo,
+           v_movimiento_factura,
+           v_movimiento_cotizacion
       FROM public.movimientos_bancarios m
      WHERE m.origen_tipo = 'pago_cliente'
        AND m.origen_id = p_pago_id;
 
+    IF NOT FOUND OR v_movimiento_existente IS NULL THEN
+      RAISE EXCEPTION 'El movimiento bancario asociado al pago no existe.'
+        USING ERRCODE = 'P0001';
+    END IF;
+
     IF v_movimiento_empresa IS DISTINCT FROM p_empresa_id
        OR v_movimiento_cuenta IS DISTINCT FROM p_cuenta_bancaria_id
        OR v_movimiento_monto IS DISTINCT FROM p_monto
-       OR v_movimiento_referencia IS DISTINCT FROM p_referencia THEN
+       OR v_movimiento_referencia IS DISTINCT FROM p_referencia
+       OR v_movimiento_tipo IS DISTINCT FROM 'ingreso'
+       OR v_movimiento_factura IS DISTINCT FROM p_factura_id
+       OR v_movimiento_cotizacion IS DISTINCT FROM p_cotizacion_id THEN
       RAISE EXCEPTION 'El movimiento bancario del pago no coincide con el registro original.'
         USING ERRCODE = 'P0001';
     END IF;
