@@ -142,3 +142,14 @@ test("la migración define las RPC protegidas y excluye columnas de pago", async
   assert.match(migration, /REVOKE ALL ON TABLE public\.movimientos_bancarios FROM PUBLIC, anon, authenticated/i);
   assert.match(migration, /has_table_privilege\('authenticated', 'public\.facturas', 'TRUNCATE'\)/i);
 });
+
+test("el ejecutor usa RLS y permisos de bloqueo mínimos en referencias", async () => {
+  const migration = await readFile(
+    new URL("../../sql/migracion_facturas_rpc_segura.sql", import.meta.url),
+    "utf8"
+  );
+  assert.match(migration, /GRANT UPDATE \\(notas\\) ON TABLE public\\.emisores, public\\.reservas, public\\.cotizaciones TO financial_executor/i);
+  assert.match(migration, /CREATE POLICY fase42_executor_emisores_update/i);
+  assert.match(migration, /CREATE POLICY fase42_executor_reservas_update/i);
+  assert.match(migration, /CREATE POLICY fase42_executor_cotizaciones_update/i);
+});
