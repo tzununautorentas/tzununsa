@@ -148,7 +148,7 @@ test("el ejecutor usa RLS y permisos de bloqueo mínimos en referencias", async 
     new URL("../../sql/migracion_facturas_rpc_segura.sql", import.meta.url),
     "utf8"
   );
-  assert.match(migration, /GRANT UPDATE \\(notas\\) ON TABLE public\\.emisores, public\\.reservas, public\\.cotizaciones TO financial_executor/i);
+  assert.match(migration, /GRANT UPDATE \(notas\) ON TABLE public\.emisores, public\.reservas, public\.cotizaciones TO financial_executor/i);
   assert.match(migration, /CREATE POLICY fase42_executor_emisores_update/i);
   assert.match(migration, /CREATE POLICY fase42_executor_reservas_update/i);
   assert.match(migration, /CREATE POLICY fase42_executor_cotizaciones_update/i);
