@@ -109,6 +109,11 @@ test("la protección de factura usa el owner confiable y no GUC manipulables", a
   assert.match(migration, /v_pago_factura IS DISTINCT FROM p_factura_id/i);
   assert.match(migration, /v_movimiento_tipo IS DISTINCT FROM 'ingreso'/i);
   assert.match(migration, /IF NOT FOUND OR v_movimiento_existente IS NULL THEN/i);
+
+  assert.match(migration, /p\.movimiento_bancario_id/i);
+  assert.match(migration, /SET movimiento_bancario_id = v_movimiento_existente/i);
+  assert.match(migration, /NOLOGIN NOINHERIT NOBYPASSRLS/i);
+  assert.match(migration, /c\.activa = true/i);
 });
 
 test("acepta creado=false como respuesta idempotente sin duplicar", async () => {
