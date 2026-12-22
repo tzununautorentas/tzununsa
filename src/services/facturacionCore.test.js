@@ -127,4 +127,18 @@ test("la migración define las RPC protegidas y excluye columnas de pago", async
   assert.match(migration, /v_pago_factura IS DISTINCT FROM p_factura_id/i);
   assert.match(migration, /v_movimiento_tipo IS DISTINCT FROM 'ingreso'/i);
   assert.match(migration, /IF NOT FOUND OR v_movimiento_existente IS NULL THEN/i);
+
+  assert.match(migration, /CREATE ROLE financial_executor NOLOGIN NOINHERIT NOBYPASSRLS/i);
+  assert.doesNotMatch(migration, /CREATE ROLE financial_executor NOLOGIN NOINHERIT BYPASSRLS/i);
+  assert.match(migration, /column_name = 'activa'/i);
+  assert.match(migration, /c\.activa = true/i);
+  assert.doesNotMatch(migration, /c\.activo = true/i);
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS codigo_establecimiento text/i);
+  assert.match(migration, /CREATE POLICY fase42_executor_clientes_select/i);
+  assert.match(migration, /CREATE POLICY fase42_executor_empresas_select/i);
+  assert.match(migration, /OR \(SELECT authz\.es_super_admin\(\)\)/i);
+  assert.match(migration, /REVOKE ALL ON TABLE public\.facturas FROM PUBLIC, anon, authenticated/i);
+  assert.match(migration, /REVOKE ALL ON TABLE public\.pagos_recibidos FROM PUBLIC, anon, authenticated/i);
+  assert.match(migration, /REVOKE ALL ON TABLE public\.movimientos_bancarios FROM PUBLIC, anon, authenticated/i);
+  assert.match(migration, /has_table_privilege\('authenticated', 'public\.facturas', 'TRUNCATE'\)/i);
 });
