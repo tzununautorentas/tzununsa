@@ -153,6 +153,26 @@ BEGIN
 
   IF EXISTS (
     SELECT 1
+      FROM (VALUES ('emisores'), ('reservas'), ('cotizaciones')) AS t(table_name)
+     WHERE has_table_privilege('financial_executor', format('public.%I', t.table_name), 'UPDATE')
+  ) OR EXISTS (
+    SELECT 1
+      FROM information_schema.columns c
+     WHERE c.table_schema = 'public'
+       AND c.table_name IN ('emisores','reservas','cotizaciones')
+       AND c.column_name <> 'notas'
+       AND has_column_privilege(
+         'financial_executor',
+         format('public.%I', c.table_name),
+         c.column_name,
+         'UPDATE'
+       )
+  ) THEN
+    RAISE EXCEPTION 'financial_executor tiene permisos UPDATE más amplios que notas en tablas de referencia.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
       FROM pg_auth_members m
       JOIN pg_roles r ON r.oid IN (m.roleid, m.member)
      WHERE r.rolname = 'financial_executor'
