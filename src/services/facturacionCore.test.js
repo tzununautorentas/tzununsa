@@ -153,6 +153,8 @@ test("el ejecutor usa RLS y permisos de bloqueo mínimos en referencias", async 
   assert.match(migration, /CREATE POLICY fase42_executor_reservas_update/i);
   assert.match(migration, /CREATE POLICY fase42_executor_cotizaciones_update/i);
   assert.match(migration, /financial_executor no puede ser propietario de las tablas protegidas/i);
+  assert.match(migration, /member_role\.rolname <> 'postgres'/i);
+  assert.match(migration, /m\.inherit_option|m\.set_option/i);
   assert.match(migration, /Hay políticas RLS dirigidas a PUBLIC en tablas financieras/i);
   assert.match(migration, /permisos UPDATE más amplios que notas en tablas de referencia/i);
   assert.match(migration, /has_column_privilege\(/i);
