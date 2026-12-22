@@ -58,6 +58,8 @@ BEGIN
         ('pagos_recibidos','cotizacion_id'),
         ('pagos_recibidos','emisor_id'),
         ('pagos_recibidos','notas'),
+        ('pagos_recibidos','movimiento_bancario_id'),
+        ('pagos_recibidos','created_at'),
         ('movimientos_bancarios','id'),
         ('movimientos_bancarios','empresa_id'),
         ('movimientos_bancarios','cuenta_id'),
@@ -70,6 +72,7 @@ BEGIN
         ('movimientos_bancarios','origen_id'),
         ('movimientos_bancarios','factura_id'),
         ('movimientos_bancarios','cotizacion_id'),
+        ('movimientos_bancarios','created_at'),
         ('facturas','id'),
         ('facturas','empresa_id'),
         ('facturas','estado'),
@@ -1039,7 +1042,7 @@ BEGIN
 
   v_pago_payload := jsonb_build_object(
     'id', p_pago_id,
-    'numero', 'PAG-' || substr(p_pago_id::text, 1, 8),
+    'created_at', now(),
     'empresa_id', p_empresa_id,
     'fecha', p_fecha,
     'cliente_nombre', p_cliente_nombre,
@@ -1059,6 +1062,8 @@ BEGIN
     FROM jsonb_populate_record(NULL::public.pagos_recibidos, v_pago_payload) r;
 
   v_movimiento_payload := jsonb_build_object(
+    'id', gen_random_uuid(),
+    'created_at', now(),
     'empresa_id', p_empresa_id,
     'cuenta_id', p_cuenta_bancaria_id,
     'fecha', p_fecha,
