@@ -152,4 +152,6 @@ test("el ejecutor usa RLS y permisos de bloqueo mínimos en referencias", async 
   assert.match(migration, /CREATE POLICY fase42_executor_emisores_update/i);
   assert.match(migration, /CREATE POLICY fase42_executor_reservas_update/i);
   assert.match(migration, /CREATE POLICY fase42_executor_cotizaciones_update/i);
+  assert.match(migration, /financial_executor no puede ser propietario de las tablas protegidas/i);
+  assert.match(migration, /Hay políticas RLS dirigidas a PUBLIC en tablas financieras/i);
 });
