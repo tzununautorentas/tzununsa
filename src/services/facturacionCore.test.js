@@ -118,4 +118,13 @@ test("la migración define las RPC protegidas y excluye columnas de pago", async
   assert.match(migration, /monto del pago debe ser un numero finito mayor que cero/i);
   assert.doesNotMatch(migration, /'movimiento_id',\s*NULL/i);
   assert.doesNotMatch(migration, /falta api_registrar_pago_recibido|protegccion de pagos/i);
+  assert.match(migration, /p_metodo IS NULL/i);
+  assert.match(migration, /p_fecha IS NULL OR NULLIF\(btrim\(p_cliente_nombre\), ''\) IS NULL/i);
+  assert.match(migration, /p_estado IS NULL OR p_estado NOT IN/i);
+  assert.match(migration, /v_pago_fecha IS DISTINCT FROM p_fecha/i);
+  assert.match(migration, /v_pago_cliente_nombre IS DISTINCT FROM p_cliente_nombre/i);
+  assert.match(migration, /v_pago_metodo IS DISTINCT FROM p_metodo/i);
+  assert.match(migration, /v_pago_factura IS DISTINCT FROM p_factura_id/i);
+  assert.match(migration, /v_movimiento_tipo IS DISTINCT FROM 'ingreso'/i);
+  assert.match(migration, /IF NOT FOUND OR v_movimiento_existente IS NULL THEN/i);
 });
