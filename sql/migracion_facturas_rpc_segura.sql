@@ -36,7 +36,7 @@ BEGIN
       FROM information_schema.columns
      WHERE table_schema = 'public'
        AND table_name = 'cuentas_bancarias'
-       AND column_name = 'activo'
+       AND column_name = 'activa'
   ) THEN
     RAISE EXCEPTION 'No se puede instalar la API de pagos: falta cuentas_bancarias.activo.';
   END IF;
@@ -90,16 +90,31 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'financial_executor') THEN
-    EXECUTE 'CREATE ROLE financial_executor NOLOGIN NOINHERIT BYPASSRLS';
+    EXECUTE 'CREATE ROLE financial_executor NOLOGIN NOINHERIT NOBYPASSRLS';
   END IF;
 
   IF EXISTS (
     SELECT 1
       FROM pg_roles
      WHERE rolname = 'financial_executor'
-       AND (rolcanlogin OR rolinherit OR NOT rolbypassrls OR rolsuper OR rolcreatedb OR rolcreaterole)
+       AND (rolcanlogin OR rolinherit OR rolbypassrls OR rolsuper OR rolcreatedb OR rolcreaterole)
   ) THEN
     RAISE EXCEPTION 'financial_executor debe ser NOLOGIN, NOINHERIT, BYPASSRLS y no administrativo.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname = ANY (ARRAY[
+         'empresas','emisores','clientes','reservas','cotizaciones',
+         'cuentas_bancarias','facturas','pagos_recibidos','movimientos_bancarios'
+       ]::text[])
+       AND c.relkind IN ('r','p')
+       AND NOT c.relrowsecurity
+  ) THEN
+    RAISE EXCEPTION 'RLS debe estar habilitado en todas las tablas financieras requeridas.';
   END IF;
 
   IF EXISTS (
@@ -114,7 +129,8 @@ END;
 $$;
 
 ALTER TABLE public.facturas
-  ADD COLUMN IF NOT EXISTS cotizacion_id uuid;
+  ADD COLUMN IF NOT EXISTS cotizacion_id uuid,
+  ADD COLUMN IF NOT EXISTS codigo_establecimiento text;
 
 ALTER TABLE public.facturas
   ADD COLUMN IF NOT EXISTS saldo_pendiente numeric,
@@ -133,10 +149,140 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.pagos_recibidos TO financial_execut
 GRANT SELECT, INSERT ON TABLE public.movimientos_bancarios TO financial_executor;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.facturas TO financial_executor;
 
--- authenticated conserva lectura, pero toda escritura de facturas requiere RPC.
-REVOKE INSERT, UPDATE, DELETE ON TABLE public.facturas FROM PUBLIC, anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON TABLE public.pagos_recibidos FROM PUBLIC, anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON TABLE public.movimientos_bancarios FROM PUBLIC, anon, authenticated;
+-- El ejecutor conserva RLS: nunca recibe BYPASSRLS. Cada tabla limita sus filas
+-- a las empresas del JWT validado por authz, con excepción del superadministrador.
+DROP POLICY IF EXISTS fase42_executor_empresas_select ON public.empresas;
+CREATE POLICY fase42_executor_empresas_select ON public.empresas
+  FOR SELECT TO financial_executor
+  USING (
+    id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_clientes_select ON public.clientes;
+CREATE POLICY fase42_executor_clientes_select ON public.clientes
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_emisores_select ON public.emisores;
+CREATE POLICY fase42_executor_emisores_select ON public.emisores
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_reservas_select ON public.reservas;
+CREATE POLICY fase42_executor_reservas_select ON public.reservas
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_cotizaciones_select ON public.cotizaciones;
+CREATE POLICY fase42_executor_cotizaciones_select ON public.cotizaciones
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_cuentas_select ON public.cuentas_bancarias;
+CREATE POLICY fase42_executor_cuentas_select ON public.cuentas_bancarias
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_cuentas_update ON public.cuentas_bancarias;
+CREATE POLICY fase42_executor_cuentas_update ON public.cuentas_bancarias
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_facturas_select ON public.facturas;
+CREATE POLICY fase42_executor_facturas_select ON public.facturas
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_facturas_insert ON public.facturas;
+CREATE POLICY fase42_executor_facturas_insert ON public.facturas
+  FOR INSERT TO financial_executor
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_facturas_update ON public.facturas;
+CREATE POLICY fase42_executor_facturas_update ON public.facturas
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_pagos_select ON public.pagos_recibidos;
+CREATE POLICY fase42_executor_pagos_select ON public.pagos_recibidos
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_pagos_insert ON public.pagos_recibidos;
+CREATE POLICY fase42_executor_pagos_insert ON public.pagos_recibidos
+  FOR INSERT TO financial_executor
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_pagos_update ON public.pagos_recibidos;
+CREATE POLICY fase42_executor_pagos_update ON public.pagos_recibidos
+  FOR UPDATE TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  )
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+DROP POLICY IF EXISTS fase42_executor_movimientos_select ON public.movimientos_bancarios;
+CREATE POLICY fase42_executor_movimientos_select ON public.movimientos_bancarios
+  FOR SELECT TO financial_executor
+  USING (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+DROP POLICY IF EXISTS fase42_executor_movimientos_insert ON public.movimientos_bancarios;
+CREATE POLICY fase42_executor_movimientos_insert ON public.movimientos_bancarios
+  FOR INSERT TO financial_executor
+  WITH CHECK (
+    empresa_id IN (SELECT e.empresa_id FROM authz.empresas_autorizadas() e(empresa_id))
+    OR (SELECT authz.es_super_admin())
+  );
+
+-- Las tablas financieras se leen solo con sesión; las escrituras directas
+-- quedan revocadas por completo (incluye TRUNCATE) y pasan por RPC autorizadas.
+REVOKE ALL ON TABLE public.facturas FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.pagos_recibidos FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.movimientos_bancarios FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.facturas, public.pagos_recibidos, public.movimientos_bancarios TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.api_guardar_factura(
   p_factura jsonb,
@@ -632,6 +778,7 @@ DECLARE
   v_pago_cotizacion uuid;
   v_pago_emisor uuid;
   v_pago_notas text;
+  v_pago_movimiento uuid;
   v_movimiento_count bigint;
   v_movimiento_empresa uuid;
   v_movimiento_cuenta uuid;
@@ -701,7 +848,8 @@ BEGIN
          p.factura_id,
          p.cotizacion_id,
          p.emisor_id,
-         p.notas
+         p.notas,
+         p.movimiento_bancario_id
     INTO v_pago_existente,
          v_pago_empresa,
          v_pago_cuenta,
@@ -715,7 +863,8 @@ BEGIN
          v_pago_factura,
          v_pago_cotizacion,
          v_pago_emisor,
-         v_pago_notas
+         v_pago_notas,
+         v_pago_movimiento
     FROM public.pagos_recibidos p
    WHERE p.id = p_pago_id
    FOR UPDATE;
@@ -783,6 +932,19 @@ BEGIN
         USING ERRCODE = 'P0001';
     END IF;
 
+    IF v_pago_movimiento IS NOT NULL
+       AND v_pago_movimiento IS DISTINCT FROM v_movimiento_existente THEN
+      RAISE EXCEPTION 'La referencia al movimiento bancario del pago no coincide.'
+        USING ERRCODE = 'P0001';
+    END IF;
+    IF v_pago_movimiento IS NULL THEN
+      UPDATE public.pagos_recibidos
+         SET movimiento_bancario_id = v_movimiento_existente
+       WHERE id = p_pago_id
+         AND empresa_id = p_empresa_id
+         AND movimiento_bancario_id IS NULL;
+    END IF;
+
     IF p_factura_id IS NOT NULL THEN
       SELECT COALESCE(f.saldo_pendiente, f.total)
         INTO v_saldo_factura
@@ -804,7 +966,7 @@ BEGIN
     INTO v_cuenta_empresa
     FROM public.cuentas_bancarias c
    WHERE c.id = p_cuenta_bancaria_id
-     AND c.activo = true
+     AND c.activa = true
    FOR UPDATE;
   IF NOT FOUND OR v_cuenta_empresa <> p_empresa_id THEN
     RAISE EXCEPTION 'La cuenta bancaria no existe, esta inactiva o no pertenece a la empresa.'
@@ -919,6 +1081,11 @@ BEGIN
     FROM jsonb_populate_record(NULL::public.movimientos_bancarios, v_movimiento_payload) r
   RETURNING id INTO v_movimiento_existente;
 
+  UPDATE public.pagos_recibidos
+     SET movimiento_bancario_id = v_movimiento_existente
+   WHERE id = p_pago_id
+     AND empresa_id = p_empresa_id;
+
   IF p_factura_id IS NOT NULL THEN
     UPDATE public.facturas
        SET saldo_pendiente = v_saldo_nuevo,
@@ -1012,15 +1179,18 @@ DO $$
 BEGIN
   IF has_table_privilege('authenticated', 'public.facturas', 'INSERT')
      OR has_table_privilege('authenticated', 'public.facturas', 'UPDATE')
-     OR has_table_privilege('authenticated', 'public.facturas', 'DELETE') THEN
+     OR has_table_privilege('authenticated', 'public.facturas', 'DELETE')
+     OR has_table_privilege('authenticated', 'public.facturas', 'TRUNCATE') THEN
     RAISE EXCEPTION 'La escritura directa de facturas sigue habilitada para authenticated.';
   END IF;
   IF has_table_privilege('authenticated', 'public.pagos_recibidos', 'INSERT')
      OR has_table_privilege('authenticated', 'public.pagos_recibidos', 'UPDATE')
      OR has_table_privilege('authenticated', 'public.pagos_recibidos', 'DELETE')
+     OR has_table_privilege('authenticated', 'public.pagos_recibidos', 'TRUNCATE')
      OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'INSERT')
      OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'UPDATE')
-     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'DELETE') THEN
+     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'DELETE')
+     OR has_table_privilege('authenticated', 'public.movimientos_bancarios', 'TRUNCATE') THEN
     RAISE EXCEPTION 'La escritura directa de pagos o movimientos sigue habilitada para authenticated.';
   END IF;
 
