@@ -112,6 +112,9 @@ test("la protección de factura usa el owner confiable y no GUC manipulables", a
 
   assert.match(migration, /p\.movimiento_bancario_id/i);
   assert.match(migration, /SET movimiento_bancario_id = v_movimiento_existente/i);
+  assert.match(migration, /'id', gen_random_uuid\(\)/i);
+  assert.match(migration, /'created_at', now\(\)/i);
+  assert.match(migration, /pagos_recibidos','movimiento_bancario_id'/i);
   assert.match(migration, /NOLOGIN NOINHERIT NOBYPASSRLS/i);
   assert.match(migration, /c\.activa = true/i);
 });
