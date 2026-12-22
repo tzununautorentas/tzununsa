@@ -125,6 +125,34 @@ BEGIN
 
   IF EXISTS (
     SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_roles r ON r.oid = c.relowner
+     WHERE n.nspname = 'public'
+       AND c.relname = ANY (ARRAY[
+         'empresas','emisores','clientes','reservas','cotizaciones',
+         'cuentas_bancarias','facturas','pagos_recibidos','movimientos_bancarios'
+       ]::text[])
+       AND r.rolname = 'financial_executor'
+  ) THEN
+    RAISE EXCEPTION 'financial_executor no puede ser propietario de las tablas protegidas; debe aplicar RLS.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_policies
+     WHERE schemaname = 'public'
+       AND tablename = ANY (ARRAY[
+         'empresas','emisores','clientes','reservas','cotizaciones',
+         'cuentas_bancarias','facturas','pagos_recibidos','movimientos_bancarios'
+       ]::text[])
+       AND 'public' = ANY (roles)
+  ) THEN
+    RAISE EXCEPTION 'Hay políticas RLS dirigidas a PUBLIC en tablas financieras; revisar antes de instalar.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
       FROM pg_auth_members m
       JOIN pg_roles r ON r.oid IN (m.roleid, m.member)
      WHERE r.rolname = 'financial_executor'
