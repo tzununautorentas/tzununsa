@@ -75,6 +75,50 @@ test("acepta creado=true y devuelve el resultado transaccional", async () => {
   assert.equal(resultado, respuesta);
 });
 
+test("la protección de factura usa el owner confiable y no GUC manipulables", async () => {
+  const migration = await readFile(
+    new URL("../../sql/migracion_facturas_rpc_segura.sql", import.meta.url),
+    "utf8"
+  );
+  assert.match(migration, /api_registrar_pago_recibido/);
+  assert.match(migration, /financial_private\.api_registrar_pago_recibido/);
+  assert.match(migration, /public\.api_registrar_pago_recibido/);
+  assert.match(migration, /OWNER TO financial_executor/);
+  assert.match(migration, /trg_proteger_campos_pago_factura/);
+  assert.match(migration, /current_user\s*<>?\s*'financial_executor'/i);
+  assert.doesNotMatch(migration, /app\.factura_pago_real|set_config\s*\(|current_setting\s*\(/i);
+  assert.match(migration, /FOR UPDATE/);
+  assert.match(migration, /v_pago_existente/);
+  assert.match(migration, /INSERT INTO public\.pagos_recibidos/);
+  assert.match(migration, /INSERT INTO public\.movimientos_bancarios/);
+  assert.match(migration, /saldo_pendiente = v_saldo_nuevo/);
+  assert.match(migration, /pg_advisory_xact_lock\s*\(\s*hashtext\s*\(\s*p_pago_id::text\s*\)\s*\)/i);
+  assert.match(migration, /v_movimiento_count\s*<> 1/i);
+  assert.match(migration, /m\.origen_tipo = 'pago_cliente'/i);
+  assert.match(migration, /m\.origen_id = p_pago_id/i);
+  assert.match(migration, /v_movimiento_empresa IS DISTINCT FROM p_empresa_id/i);
+  assert.match(migration, /v_movimiento_monto IS DISTINCT FROM p_monto/i);
+  assert.match(migration, /p_monto::text IN \('NaN', 'Infinity', '-Infinity'\)/i);
+  assert.doesNotMatch(migration, /'movimiento_id',\s*NULL/i);
+  assert.match(migration, /p_metodo IS NULL/i);
+  assert.match(migration, /p_fecha IS NULL OR NULLIF\(btrim\(p_cliente_nombre\), ''\) IS NULL/i);
+  assert.match(migration, /p_estado IS NULL OR p_estado NOT IN/i);
+  assert.match(migration, /v_pago_fecha IS DISTINCT FROM p_fecha/i);
+  assert.match(migration, /v_pago_cliente_nombre IS DISTINCT FROM p_cliente_nombre/i);
+  assert.match(migration, /v_pago_metodo IS DISTINCT FROM p_metodo/i);
+  assert.match(migration, /v_pago_factura IS DISTINCT FROM p_factura_id/i);
+  assert.match(migration, /v_movimiento_tipo IS DISTINCT FROM 'ingreso'/i);
+  assert.match(migration, /IF NOT FOUND OR v_movimiento_existente IS NULL THEN/i);
+
+  assert.match(migration, /p\.movimiento_bancario_id/i);
+  assert.match(migration, /SET movimiento_bancario_id = v_movimiento_existente/i);
+  assert.match(migration, /'id', gen_random_uuid\(\)/i);
+  assert.match(migration, /'created_at', now\(\)/i);
+  assert.match(migration, /pagos_recibidos','movimiento_bancario_id'/i);
+  assert.match(migration, /NOLOGIN NOINHERIT NOBYPASSRLS/i);
+  assert.match(migration, /c\.activa = true/i);
+});
+
 test("acepta creado=false como respuesta idempotente sin duplicar", async () => {
   const respuesta = {
     creado: false,

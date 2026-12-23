@@ -4,9 +4,10 @@
 // Tabla: facturas (confirmada en Supabase)
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useCallback } from 'react';
-import { T, S, fmt, fmtD, dbGet, dbIns, dbUpd, today, api, TIPOS_SERVICIO, siguienteNumero } from '../config.js';
+import { T, S, fmt, fmtD, dbGet, today, rpc, TIPOS_SERVICIO, siguienteNumero } from '../config.js';
 import { Spinner, Empty, Fld, Badge, ModalExportar, BuscadorCliente, Paginador, Buscador, generarPDF } from '../components/shared.jsx';
 import { usePaginacion } from '../hooks/usePaginacion.js';
+import { cambiarEstadoFactura, guardarFactura } from '../services/facturacionCore.js';
 import ImportadorSAT from '../components/ImportadorSAT.jsx';
 import ImportadorXML from '../components/ImportadorXML.jsx';
 import ImportadorPDF from '../components/ImportadorPDF.jsx';
@@ -31,7 +32,7 @@ const EF = {
   codigo_postal_receptor: '', correo_receptor: '', telefono_receptor: '',
   numero_cuenta: '', total_descuentos: 0,
   descripcion: '', lineas: [], subtotal: '', tasa_iva: 12, impuestos: '', total: '',
-  metodo_pago: 'efectivo', estado: 'borrador', notas: '', reserva_id: '',
+  metodo_pago: 'efectivo', estado: 'borrador', notas: '', reserva_id: '', cotizacion_id: '',
   emisor_id: '',
 };
 
@@ -377,6 +378,10 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
 
   // ─── Abrir editar ─────────────────────────────────────────────
   const abrirEditar = (r) => {
+    if (r.estado !== 'borrador') {
+      showToast('Solo se pueden editar facturas en borrador.', 'err');
+      return;
+    }
     const det = Array.isArray(r.detalles) ? r.detalles : [];
     setF({
       numero_factura: r.numero_factura || r.numero || '',
@@ -418,6 +423,7 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
       estado:         r.estado         || 'borrador',
       notas:          r.notas          || '',
       reserva_id:     r.reserva_id     || '',
+      cotizacion_id:  r.cotizacion_id  || '',
       emisor_id:      r.emisor_id      || emisorDeUsuario(),
     });
     setEditItem(r);
@@ -426,6 +432,10 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
 
   // ─── Guardar factura ──────────────────────────────────────────
   const guardar = async () => {
+    if (editItem && editItem.estado !== 'borrador') {
+      showToast('Solo se pueden editar facturas en borrador.', 'err');
+      return;
+    }
     // Validaciones explícitas
     if (!f.cliente_nombre.trim()) {
       showToast('El nombre del cliente es requerido', 'err'); return;
@@ -501,20 +511,14 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
         estado:         f.estado         || 'borrador',
         notas:          f.notas          || null,
         reserva_id:     f.reserva_id     || null,
+        cotizacion_id:  f.cotizacion_id  || null,
       };
 
       if (editItem?.id) {
-        await api(`/facturas?id=eq.${editItem.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
+        await guardarFactura(rpc, payload, editItem.id);
         showToast('Factura actualizada');
       } else {
-        await api('/facturas', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-          extraHeaders: { Prefer: 'return=minimal' },
-        });
+        await guardarFactura(rpc, payload);
         showToast('Factura creada correctamente');
       }
 
@@ -530,11 +534,12 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
 
   // ─── Cambiar estado ───────────────────────────────────────────
   const cambiarEstado = async (id, estado) => {
+    if (!['emitida', 'anulada'].includes(estado)) {
+      showToast('El estado de cobro solo cambia al registrar un pago.', 'err');
+      return;
+    }
     try {
-      await api(`/facturas?id=eq.${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ estado }),
-      });
+      await cambiarEstadoFactura(rpc, id, estado);
       showToast('Estado actualizado');
       reload();
     } catch (e) {
@@ -1039,22 +1044,18 @@ export default function PageFacturacion({ showToast, empId, userEmail, empresaNo
                         Emitir
                       </button>
                     )}
-                    {r.estado === 'emitida' && (
-                      <button onClick={() => cambiarEstado(r.id, 'pagada')}
-                        style={{ ...S.btn("green"), padding: "3px 7px", fontSize: 10 }}>
-                        Cobrada
-                      </button>
-                    )}
-                    {['emitida','certificada','parcial'].includes(r.estado) && (
+                    {['emitida','certificada'].includes(r.estado) && (
                       <button onClick={() => cambiarEstado(r.id, 'anulada')}
                         style={{ ...S.btn("danger"), padding: "3px 7px", fontSize: 10 }}>
                         Anular
                       </button>
                     )}
-                    <button onClick={() => abrirEditar(r)}
-                      style={{ ...S.btn("ghost"), padding: "3px 7px", fontSize: 10 }}>
-                      Editar
-                    </button>
+                    {r.estado === 'borrador' && (
+                      <button onClick={() => abrirEditar(r)}
+                        style={{ ...S.btn("ghost"), padding: "3px 7px", fontSize: 10 }}>
+                        Editar
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

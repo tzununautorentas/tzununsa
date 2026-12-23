@@ -4,7 +4,8 @@
 // direccion, certificacion/numero de autorizacion, items y totales.
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useRef } from 'react';
-import { T, S, fmt, api } from '../config.js';
+import { T, S, fmt, api, rpc } from '../config.js';
+import { guardarFactura } from '../services/facturacionCore.js';
 
 const normNIT = (v) => String(v || '').trim().replace(/\s+/g, '').toUpperCase();
 const num = (v) => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
@@ -144,33 +145,14 @@ export default function ImportadorXML({ empId, emisores = [], showToast, onClose
     const existing = await api(`/facturas?empresa_id=eq.${empId}&select=numero_autorizacion&limit=5000`).catch(() => []);
     const existSet = new Set((existing || []).map(f => f.numero_autorizacion || '').filter(Boolean));
 
-    const cliExist = await api(`/clientes?empresa_id=eq.${empId}&select=id,nombre,nit`).catch(() => []);
-    const cliMap = {};
-    (cliExist || []).forEach(c => { if (c.nit) cliMap[normNIT(c.nit)] = c; });
-
     for (let i = 0; i < filas.length; i++) {
       const f = filas[i];
       const clave = f.numero_autorizacion || `XML-${f.numero_factura}`;
       if (existSet.has(clave)) { res.duplicados++; continue; }
       try {
         let clienteId = null;
-        if (f.nit_receptor && f.nit_receptor !== 'CF') {
-          const c = cliMap[f.nit_receptor];
-          if (c) clienteId = c.id;
-          else if (f.nombre_receptor) {
-            const nuevo = await api('/clientes', {
-              method: 'POST',
-              body: JSON.stringify({ empresa_id: empId, nombre: f.nombre_receptor, nit: f.nit_receptor, tipo: 'empresa' }),
-              extraHeaders: { Prefer: 'return=representation' },
-            });
-            const n = Array.isArray(nuevo) ? nuevo[0] : nuevo;
-            if (n?.id) { cliMap[f.nit_receptor] = n; clienteId = n.id; res.clientesCreados++; }
-          }
-        }
         const emisor = (emisores || []).find(e => e.nit && normNIT(e.nit) === f.nit_emisor);
-        await api('/facturas', {
-          method: 'POST',
-          body: JSON.stringify({
+        const payload = {
             empresa_id: empId,
             emisor_id: emisor?.id || null,
             numero_factura: f.numero_factura || `FEL-${i + 1}`,
@@ -210,9 +192,8 @@ export default function ImportadorXML({ empId, emisores = [], showToast, onClose
             metodo_pago: 'efectivo',
             estado: 'certificada',
             notas: `Importado desde XML FEL SAT — ${f._file || ''} — ${f.tipo_dte || 'FEL'}`,
-          }),
-          extraHeaders: { Prefer: 'return=minimal' },
-        });
+        };
+        await guardarFactura(rpc, payload);
         existSet.add(clave);
         res.importados++;
       } catch (e) {
