@@ -1309,13 +1309,6 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
-  OWNER TO financial_executor;
-ALTER FUNCTION public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
-  OWNER TO financial_executor;
-
-REVOKE CREATE ON SCHEMA public, financial_private FROM financial_executor;
-
 REVOKE ALL ON FUNCTION financial_private.api_registrar_pago_recibido(
   uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
 ) FROM PUBLIC, anon, authenticated;
@@ -1329,6 +1322,13 @@ REVOKE ALL ON FUNCTION public.api_registrar_pago_recibido(
 GRANT EXECUTE ON FUNCTION public.api_registrar_pago_recibido(
   uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
 ) TO authenticated;
+
+ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
+  OWNER TO financial_executor;
+ALTER FUNCTION public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
+  OWNER TO financial_executor;
+
+REVOKE CREATE ON SCHEMA public, financial_private FROM financial_executor;
 
 DO $$
 BEGIN
