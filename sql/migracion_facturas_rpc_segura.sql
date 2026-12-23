@@ -238,7 +238,7 @@ BEGIN
     RAISE EXCEPTION 'financial_executor no debe pertenecer a otros roles ni permitir herencia o SET ROLE a miembros no administrativos.';
   END IF;
 END;
-$;
+$$;
 
 -- Supabase administra la membresía inicial sin SET ROLE; habilitamos únicamente
 -- la capacidad de postgres para transferir la propiedad de las RPC al ejecutor.
