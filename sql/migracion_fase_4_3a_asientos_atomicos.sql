@@ -91,6 +91,7 @@ BEGIN
 END $$;
 
 ALTER ROLE accounting_executor NOLOGIN NOINHERIT NOBYPASSRLS;
+GRANT accounting_executor TO postgres WITH ADMIN OPTION;
 
 GRANT USAGE ON SCHEMA public, auth, authz TO accounting_executor;
 GRANT CREATE ON SCHEMA public TO accounting_executor;
