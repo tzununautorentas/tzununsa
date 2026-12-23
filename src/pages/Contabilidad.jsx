@@ -4,7 +4,7 @@
 // Catálogo · Libro Diario · Libro Mayor · Balance · Resultados
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { T, S, dbIns, dbUpd, api } from "../config.js";
+import { T, S, dbIns, dbUpd, api, rpc } from "../config.js";
 import { generarPDF } from "../components/shared.jsx";
 
 // ─── Utilidades ───────────────────────────────────────────────────
@@ -34,6 +34,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   const [asientos, setAsientos] = useState([]);
   const [loading, setLoading]   = useState(true);
   const submittingRef           = useRef(false); // previene doble submit
+  const solicitudAsientoRef     = useRef(null); // conserva la clave ante reintentos de red
 
   // Filtros diario
   const [desdeDiario, setDesdeDiario] = useState(primerMes());
@@ -110,24 +111,28 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
     submittingRef.current = true;
     setGuardando(true);
     try {
-      const res = await api("/asientos_contables", {
-        method: "POST",
-        body: JSON.stringify({ ...asientoForm, empresa_id: empId, origen_tipo: "manual", evento_tipo: "manual", estado: "activo" }),
-        extraHeaders: { Prefer: "return=representation" },
-      });
-      const nuevoId = Array.isArray(res) ? res[0]?.id : res?.id;
-      if (!nuevoId) throw new Error("No se obtuvo ID del asiento");
-
-      // Insertar lineas secuencialmente para evitar duplicados
-      for (const l of lv) {
-        await api("/asiento_lineas", {
-          method: "POST",
-          body: JSON.stringify({ ...l, asiento_id: nuevoId, empresa_id: empId, debe: Number(l.debe), haber: Number(l.haber) }),
-          extraHeaders: { Prefer: "return=minimal" },
-        });
+      if (!solicitudAsientoRef.current) {
+        solicitudAsientoRef.current = crypto.randomUUID();
       }
+      const resultado = await rpc("api_guardar_asiento_manual", {
+        p_empresa_id: empId,
+        p_fecha: asientoForm.fecha,
+        p_descripcion: asientoForm.descripcion.trim(),
+        p_referencia: asientoForm.referencia?.trim() || null,
+        p_lineas: lv.map(l => ({
+          cuenta_id: l.cuenta_id,
+          descripcion: l.descripcion?.trim() || null,
+          debe: Number(l.debe) || 0,
+          haber: Number(l.haber) || 0,
+        })),
+        p_idempotency_key: solicitudAsientoRef.current,
+      });
+      if (resultado.error) throw new Error(resultado.error.mensaje || "No se pudo guardar el asiento");
+      const nuevoId = resultado.data;
+      if (!nuevoId) throw new Error("El servidor no devolvió el ID del asiento");
 
       showToast("Asiento registrado");
+      solicitudAsientoRef.current = null;
       setModalAsiento(false);
       setAsientoForm({ fecha: hoy(), descripcion: "", referencia: "" });
       setLineas([{ ...LINEA_VACIA }, { ...LINEA_VACIA }]);
@@ -136,15 +141,17 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
     finally { setGuardando(false); submittingRef.current = false; }
   };
 
-  // ─── Anular asiento (no se borran en contabilidad, se anulan) ─
-  const anularAsiento = async (asiento) => {
-    if (!confirm(`Anular asiento: "${asiento.descripcion}"? Esta accion no se puede deshacer.`)) return;
+  // ─── Reversa contable transaccional; el original queda conservado ─
+  const reversarAsiento = async (asiento) => {
+    if (!confirm(`Reversar asiento: "${asiento.descripcion}"? Se creará un asiento inverso y el original quedará bloqueado.`)) return;
     try {
-      await api(`/asientos_contables?id=eq.${asiento.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ estado: "anulado" }),
+      const resultado = await rpc("api_reversar_asiento", {
+        p_asiento_id: asiento.id,
+        p_fecha: hoy(),
       });
-      showToast("Asiento anulado");
+      if (resultado.error) throw new Error(resultado.error.mensaje || "No se pudo reversar el asiento");
+      showToast("Asiento reversado; se generó el asiento inverso");
+      setLineasDetalle({});
       cargarAsientos();
     } catch (e) { showToast("Error: " + e.message, "err"); }
   };
@@ -397,15 +404,16 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
                     {a.referencia && <span style={{ fontSize: 11, color: T.sub }}>Ref: {a.referencia}</span>}
                     {a.origen_tipo && a.origen_tipo !== "manual" && <span style={{ fontSize: 10, color: T.acc, fontWeight: 600 }}>Auto: {a.origen_tipo}</span>}
                     {a.estado === "anulado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>ANULADO</span>}
+                    {a.estado === "reversado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>REVERSADO</span>}
                   </div>
                 </div>
                 <div style={{ fontSize: 14, color: T.mut }}>{asientoAbierto === a.id ? "v" : ">"}</div>
               </div>
               {/* Acciones */}
               {a.estado === "activo" && (
-                <button onClick={() => anularAsiento(a)}
+                <button onClick={() => reversarAsiento(a)}
                   style={{ ...S.btn("ghost"), fontSize: 11, color: T.red, borderColor: T.red + "44", flexShrink: 0, padding: "5px 10px" }}>
-                  Anular
+                  Reversar
                 </button>
               )}
             </div>
