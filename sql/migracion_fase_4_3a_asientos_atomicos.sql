@@ -291,11 +291,6 @@ $function$;
 ALTER FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
   OWNER TO financial_executor;
 
-REVOKE ALL ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
-  TO authenticated;
-
 -- 7. RPC de reversa: crea el asiento inverso y marca el original como reversado.
 CREATE OR REPLACE FUNCTION public.api_reversar_asiento(
   p_asiento_id uuid,
@@ -392,11 +387,20 @@ $function$;
 ALTER FUNCTION public.api_reversar_asiento(uuid, date)
   OWNER TO financial_executor;
 
+REVOKE CREATE ON SCHEMA public FROM financial_executor;
+
+-- El propietario efectivo de las RPC ajusta sus ACL: revocar PUBLIC/anon
+-- explícitamente bajo SET ROLE, conservar authenticated y service_role.
+SET ROLE financial_executor;
+REVOKE ALL ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
+  FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.api_reversar_asiento(uuid, date)
   FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
+  TO authenticated;
 GRANT EXECUTE ON FUNCTION public.api_reversar_asiento(uuid, date)
   TO authenticated;
-REVOKE CREATE ON SCHEMA public FROM financial_executor;
+RESET ROLE;
 
 NOTIFY pgrst, 'reload schema';
 
