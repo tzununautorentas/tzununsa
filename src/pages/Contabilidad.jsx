@@ -4,7 +4,7 @@
 // Catálogo · Libro Diario · Libro Mayor · Balance · Resultados
 // ══════════════════════════════════════════════════════════════════
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { T, S, dbIns, dbUpd, api } from "../config.js";
+import { T, S, dbIns, dbUpd, api, rpc } from "../config.js";
 import { generarPDF } from "../components/shared.jsx";
 
 // ─── Utilidades ───────────────────────────────────────────────────
@@ -34,6 +34,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   const [asientos, setAsientos] = useState([]);
   const [loading, setLoading]   = useState(true);
   const submittingRef           = useRef(false); // previene doble submit
+  const solicitudAsientoRef     = useRef(null); // conserva la clave ante reintentos de red
 
   // Filtros diario
   const [desdeDiario, setDesdeDiario] = useState(primerMes());
@@ -105,29 +106,33 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
     if (lv.length < 2) { showToast("Minimo 2 lineas con cuenta y monto", "err"); return; }
     const tD = lv.reduce((s, l) => s + Number(l.debe), 0);
     const tH = lv.reduce((s, l) => s + Number(l.haber), 0);
-    if (Math.abs(tD - tH) > 0.01) { showToast(`Descuadrado: Debe=${fmtQ(tD)} Haber=${fmtQ(tH)}`, "err"); return; }
+    if (Math.round(tD * 100) !== Math.round(tH * 100)) { showToast(`Descuadrado: Debe=${fmtQ(tD)} Haber=${fmtQ(tH)}`, "err"); return; }
 
     submittingRef.current = true;
     setGuardando(true);
     try {
-      const res = await api("/asientos_contables", {
-        method: "POST",
-        body: JSON.stringify({ ...asientoForm, empresa_id: empId, origen_tipo: "manual", evento_tipo: "manual", estado: "activo" }),
-        extraHeaders: { Prefer: "return=representation" },
-      });
-      const nuevoId = Array.isArray(res) ? res[0]?.id : res?.id;
-      if (!nuevoId) throw new Error("No se obtuvo ID del asiento");
-
-      // Insertar lineas secuencialmente para evitar duplicados
-      for (const l of lv) {
-        await api("/asiento_lineas", {
-          method: "POST",
-          body: JSON.stringify({ ...l, asiento_id: nuevoId, empresa_id: empId, debe: Number(l.debe), haber: Number(l.haber) }),
-          extraHeaders: { Prefer: "return=minimal" },
-        });
+      if (!solicitudAsientoRef.current) {
+        solicitudAsientoRef.current = crypto.randomUUID();
       }
+      const resultado = await rpc("api_guardar_asiento_manual", {
+        p_empresa_id: empId,
+        p_fecha: asientoForm.fecha,
+        p_descripcion: asientoForm.descripcion.trim(),
+        p_referencia: asientoForm.referencia?.trim() || null,
+        p_lineas: lv.map(l => ({
+          cuenta_id: l.cuenta_id,
+          descripcion: l.descripcion?.trim() || null,
+          debe: Number(l.debe) || 0,
+          haber: Number(l.haber) || 0,
+        })),
+        p_idempotency_key: solicitudAsientoRef.current,
+      });
+      if (resultado.error) throw new Error(resultado.error.mensaje || "No se pudo guardar el asiento");
+      const nuevoId = resultado.data;
+      if (!nuevoId) throw new Error("El servidor no devolvió el ID del asiento");
 
       showToast("Asiento registrado");
+      solicitudAsientoRef.current = null;
       setModalAsiento(false);
       setAsientoForm({ fecha: hoy(), descripcion: "", referencia: "" });
       setLineas([{ ...LINEA_VACIA }, { ...LINEA_VACIA }]);
@@ -136,15 +141,17 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
     finally { setGuardando(false); submittingRef.current = false; }
   };
 
-  // ─── Anular asiento (no se borran en contabilidad, se anulan) ─
-  const anularAsiento = async (asiento) => {
-    if (!confirm(`Anular asiento: "${asiento.descripcion}"? Esta accion no se puede deshacer.`)) return;
+  // ─── Reversa contable transaccional; el original queda conservado ─
+  const reversarAsiento = async (asiento) => {
+    if (!confirm(`Reversar asiento: "${asiento.descripcion}"? Se creará un asiento inverso y el original quedará bloqueado.`)) return;
     try {
-      await api(`/asientos_contables?id=eq.${asiento.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ estado: "anulado" }),
+      const resultado = await rpc("api_reversar_asiento", {
+        p_asiento_id: asiento.id,
+        p_fecha: hoy(),
       });
-      showToast("Asiento anulado");
+      if (resultado.error) throw new Error(resultado.error.mensaje || "No se pudo reversar el asiento");
+      showToast("Asiento reversado; se generó el asiento inverso");
+      setLineasDetalle({});
       cargarAsientos();
     } catch (e) { showToast("Error: " + e.message, "err"); }
   };
@@ -188,7 +195,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const filtradas = (lineas || [])
         .filter(l => {
           const f = l.asientos_contables?.fecha || "";
-          return f >= desdeMayor && f <= hastaMayor && l.asientos_contables?.estado === "activo";
+          return f >= desdeMayor && f <= hastaMayor && ["activo", "reversado"].includes(l.asientos_contables?.estado);
         })
         .sort((a, b) => a.asientos_contables?.fecha > b.asientos_contables?.fecha ? 1 : -1);
       setMayorData(filtradas);
@@ -203,7 +210,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const lineas = await api(`/asiento_lineas?select=*,asientos_contables(empresa_id=eq.${empId},fecha,estado),cuentas_contables(codigo,nombre,tipo,nivel)`);
       const filtradas = (lineas || []).filter(l =>
         l.asientos_contables?.fecha <= fechaBalance &&
-        l.asientos_contables?.estado === "activo"
+        ["activo", "reversado"].includes(l.asientos_contables?.estado)
       );
       const saldos = {};
       filtradas.forEach(l => {
@@ -229,7 +236,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const f = (lineas || []).filter(l =>
         l.asientos_contables?.fecha >= desdeResult &&
         l.asientos_contables?.fecha <= hastaResult &&
-        l.asientos_contables?.estado === "activo"
+        ["activo", "reversado"].includes(l.asientos_contables?.estado)
       );
       const saldos = {};
       f.forEach(l => {
@@ -344,6 +351,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   // ═══════════════════════════════════════════════════════════════
   const renderDiario = () => {
     const asientosActivos  = asientos.filter(a => a.estado === "activo");
+    const asientosReversados = asientos.filter(a => a.estado === "reversado");
     const asientosAnulados = asientos.filter(a => a.estado === "anulado");
 
     const colsExport = [
@@ -359,7 +367,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 20 }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: T.txt }}>Libro Diario</div>
-            <div style={{ fontSize: 12, color: T.sub }}>{asientosActivos.length} asientos activos · {asientosAnulados.length} anulados</div>
+            <div style={{ fontSize: 12, color: T.sub }}>{asientosActivos.length} activos · {asientosReversados.length} reversados · {asientosAnulados.length} anulados</div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <div><label style={S.lbl}>DESDE</label><input type="date" style={{ ...S.inp, padding: "6px 10px" }} value={desdeDiario} onChange={e => setDesdeDiario(e.target.value)} /></div>
@@ -397,15 +405,17 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
                     {a.referencia && <span style={{ fontSize: 11, color: T.sub }}>Ref: {a.referencia}</span>}
                     {a.origen_tipo && a.origen_tipo !== "manual" && <span style={{ fontSize: 10, color: T.acc, fontWeight: 600 }}>Auto: {a.origen_tipo}</span>}
                     {a.estado === "anulado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>ANULADO</span>}
+                    {a.estado === "reversado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>REVERSADO</span>}
+                    {a.evento_tipo === "reversa" && <span style={{ fontSize: 10, color: T.acc, fontWeight: 700 }}>ASIENTO DE REVERSA</span>}
                   </div>
                 </div>
                 <div style={{ fontSize: 14, color: T.mut }}>{asientoAbierto === a.id ? "v" : ">"}</div>
               </div>
               {/* Acciones */}
-              {a.estado === "activo" && (
-                <button onClick={() => anularAsiento(a)}
+              {a.estado === "activo" && a.evento_tipo !== "reversa" && (
+                <button onClick={() => reversarAsiento(a)}
                   style={{ ...S.btn("ghost"), fontSize: 11, color: T.red, borderColor: T.red + "44", flexShrink: 0, padding: "5px 10px" }}>
-                  Anular
+                  Reversar
                 </button>
               )}
             </div>
@@ -655,7 +665,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   // ═══════════════════════════════════════════════════════════════
   const tD = lineas.reduce((s, l) => s + Number(l.debe || 0), 0);
   const tH = lineas.reduce((s, l) => s + Number(l.haber || 0), 0);
-  const cuadrado = Math.abs(tD - tH) < 0.01 && tD > 0;
+  const cuadrado = Math.round(tD * 100) === Math.round(tH * 100) && tD > 0;
 
   const renderModalAsiento = () => !modalAsiento ? null : (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
