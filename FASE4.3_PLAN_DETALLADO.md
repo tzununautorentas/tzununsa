@@ -26,10 +26,10 @@ El catálogo actual contiene cuentas de activo, pasivo, patrimonio, ingresos, co
 
 1. El módulo `Contabilidad.jsx` registra primero la cabecera del asiento y después sus líneas mediante solicitudes REST separadas. Si falla una línea, puede quedar un asiento incompleto. Debe migrarse a una operación transaccional.
 2. La base ya dispone de `origen_tipo`, `origen_id` y `evento_tipo` en `asientos_contables`; no agregar de nuevo `evento_tipo`.
-3. No existe actualmente una restricción única que garantice idempotencia por evento.
-4. `asientos_contables.empresa_id` admite NULL; las líneas sí exigen `empresa_id`. Debe reforzarse la integridad entre cabecera, línea y cuenta.
-5. Las políticas RLS actuales permiten DELETE en asientos y líneas. Esto contradice la regla del ERP de conservar registros anulados/reversados y requiere sustituir borrado por reversa controlada.
-6. Las tablas contables tienen RLS y políticas por empresas autorizadas. La nueva API debe conservar y reforzar ese aislamiento.
+3. Ya existe `uq_asientos_identidad`, pero era parcial para `estado='activo'`; la migración 4.3A amplía la unicidad para que un evento de origen no se contabilice de nuevo después de una reversa. Para asientos manuales se añade `idempotency_key` y huella del contenido.
+4. `asientos_contables.empresa_id` admitía NULL; 4.3A lo hace obligatorio y sustituye la FK simple de líneas por una FK compuesta `(asiento_id, empresa_id)`, evitando mezclar empresas.
+5. Las políticas RLS anteriores permitían DML directo de `authenticated`. En 4.3A se retira INSERT/UPDATE/DELETE directo sobre cabeceras y líneas; las escrituras pasan por RPC transaccionales.
+6. Se reutiliza el rol existente `financial_executor` (NOLOGIN, NOINHERIT, NOBYPASSRLS), con permisos mínimos y políticas RLS explícitas para el módulo contable.
 
 ## 4. Diseño objetivo
 
@@ -109,6 +109,25 @@ Las cuentas y el tratamiento de impuestos deben salir de la configuración aprob
 - El flujo manual también guarda cabecera y líneas de forma atómica.
 - Los casos de prueba se ejecutan en PRUEBAS; producción solo recibe el despliegue después de revisión y autorización.
 
-## 8. Próximo trabajo técnico
+## 8. Avance ejecutado — FASE 4.3A
 
-Completar el diseño de las reglas contables para los eventos iniciales y construir la primera migración/RPC en esta rama, sin desplegar a producción. Las decisiones sobre cuentas de ingreso, cuentas por cobrar, bancos, costos/gastos e impuestos deben quedar en configuración por empresa y no en código fijo.
+**Implementado en la rama y aplicado únicamente en Supabase PRUEBAS:**
+
+- `sql/migracion_fase_4_3a_asientos_atomicos.sql`.
+- RPC `api_guardar_asiento_manual`: cabecera y líneas en una sola transacción, validación de empresa/cuentas/importes y clave idempotente con huella de contenido.
+- RPC `api_reversar_asiento`: crea asiento inverso balanceado, marca el original como `reversado` y devuelve la misma reversa ante reintentos.
+- Integridad de empresa en las líneas y prohibición de borrado directo por `authenticated`.
+- `src/pages/Contabilidad.jsx` usa las RPC para registrar y reversar; ya no inserta cabecera/líneas por separado ni actualiza el estado directamente.
+
+**Validación PRUEBAS:** la prueba transaccional ejecutó alta, reintento idempotente, reversa, reintento de reversa y comprobación de balance. Todos los datos temporales se revirtieron. Los conteos finales siguen en cero asientos y cero líneas. El catálogo de cuentas de PRUEBAS está vacío, por lo que falta una prueba de interfaz con cuentas configuradas.
+
+**Seguridad verificada en PRUEBAS:** funciones propiedad de `financial_executor`, `SECURITY DEFINER`, `search_path` fijo; ejecución permitida a `authenticated`, denegada a `anon`; DML directo de `authenticated` denegado en ambas tablas contables.
+
+**Producción:** sin cambios de FASE 4.3.
+
+## 9. Próximo trabajo técnico
+
+1. Ejecutar CI (`npm test` y `npm run build`) sobre esta rama.
+2. Preparar catálogo de cuentas de PRUEBAS para una validación de interfaz sin trasladar ni alterar el catálogo de producción.
+3. Completar reglas contables configurables por empresa y los eventos automáticos (factura, pago, ingreso, egreso y transferencia), sin codificar UUID ni códigos de cuenta en React.
+4. Integrar los eventos únicamente después de aprobar su tratamiento contable y tributario para Transportes Tz’unun.
