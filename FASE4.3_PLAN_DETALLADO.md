@@ -125,9 +125,28 @@ Las cuentas y el tratamiento de impuestos deben salir de la configuración aprob
 
 **Producción:** sin cambios de FASE 4.3.
 
-## 9. Próximo trabajo técnico
+## 9. Avance ejecutado — FASE 4.3B
 
-1. Ejecutar CI (`npm test` y `npm run build`) sobre esta rama.
-2. Preparar catálogo de cuentas de PRUEBAS para una validación de interfaz sin trasladar ni alterar el catálogo de producción.
-3. Completar reglas contables configurables por empresa y los eventos automáticos (factura, pago, ingreso, egreso y transferencia), sin codificar UUID ni códigos de cuenta en React.
-4. Integrar los eventos únicamente después de aprobar su tratamiento contable y tributario para Transportes Tz’unun.
+**Estructura aplicada únicamente en PRUEBAS:**
+
+- Se añadió `cuentas_bancarias.cuenta_contable_id` como vínculo opcional con el catálogo contable.
+- Un trigger valida que la cuenta contable exista, esté activa y pertenezca a la misma empresa que la cuenta bancaria.
+- Se creó `reglas_contables`, configurable por empresa, evento, categoría y orden; cada línea define cuenta, debe/haber, fuente de importe y factor.
+- RLS habilitado: `authenticated` puede consultar; solo `super_admin` puede insertar/actualizar; `financial_executor` puede leer; `anon` no tiene acceso. No se concede DELETE ni TRUNCATE.
+- Trigger de reglas valida que la cuenta esté activa y sea de la misma empresa.
+- Prueba transaccional de vínculo banco-cuenta y regla ejecutada y revertida; no quedaron cuentas bancarias mapeadas ni reglas de prueba.
+
+## 10. Hallazgos para la siguiente integración
+
+1. En producción existen 7 cuentas bancarias activas y ninguna tiene hoy vínculo a una cuenta del catálogo contable. El nuevo campo permite crear ese vínculo, pero todavía no se asignó ninguno.
+2. El catálogo de Transportes Tz’unun tiene 47 cuentas: activos, pasivos, patrimonio, ingresos, costos y gastos. No se copiaron datos a PRUEBAS.
+3. La configuración de empresa muestra `tasa_iva = 0`; las facturas con régimen `PEQUENIO` registran `impuestos = 0`, mientras el catálogo sí contiene una cuenta de impuesto de pequeño contribuyente por pagar. No se debe inventar una regla tributaria ni calcular ese 5% a partir de `facturas.impuestos`.
+4. Antes de activar la contabilización de facturas/pagos, debe quedar aprobada la base y el momento de reconocimiento de ese impuesto. Las reglas quedan sin datos iniciales hasta validar el tratamiento.
+
+## 11. Próximo trabajo técnico
+
+1. Confirmar CI sobre la última revisión de la rama.
+2. Construir RPC `api_contabilizar_evento` para facturas certificadas, pagos, movimientos bancarios y transferencias; debe validar origen, empresa, estado, reglas activas y balance antes de crear el asiento.
+3. Añadir la interfaz de configuración de reglas y asignación de cuentas contables a las cuentas bancarias.
+4. Definir y validar las reglas tributarias del régimen pequeño contribuyente antes de activar ese evento.
+5. Mantener PRUEBAS como único destino de validación; producción solo después de revisión y autorización.
