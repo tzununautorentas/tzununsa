@@ -441,10 +441,10 @@ GRANT SELECT ON TABLE public.facturas, public.pagos_recibidos, public.movimiento
 CREATE SCHEMA IF NOT EXISTS financial_private;
 REVOKE ALL ON SCHEMA financial_private FROM PUBLIC, anon, authenticated;
 GRANT USAGE, CREATE ON SCHEMA financial_private TO financial_executor;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
 
 -- Las funciones se crean y configuran bajo su rol propietario.
 SET ROLE financial_executor;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.api_guardar_factura(
   p_factura jsonb,
