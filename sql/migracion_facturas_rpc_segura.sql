@@ -232,14 +232,17 @@ BEGIN
           AND (
             member_role.rolname <> 'postgres'
             OR m.inherit_option
-            OR m.set_option
           )
         )
   ) THEN
     RAISE EXCEPTION 'financial_executor no debe pertenecer a otros roles ni permitir herencia o SET ROLE a miembros no administrativos.';
   END IF;
 END;
-$$;
+$;
+
+-- Supabase administra la membresía inicial sin SET ROLE; habilitamos únicamente
+-- la capacidad de postgres para transferir la propiedad de las RPC al ejecutor.
+GRANT financial_executor TO postgres WITH SET TRUE, INHERIT FALSE;
 
 ALTER TABLE public.facturas
   ADD COLUMN IF NOT EXISTS cotizacion_id uuid,
