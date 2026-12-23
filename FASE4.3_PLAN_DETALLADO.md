@@ -136,14 +136,31 @@ Las cuentas y el tratamiento de impuestos deben salir de la configuración aprob
 - Trigger de reglas valida que la cuenta esté activa y sea de la misma empresa.
 - Prueba transaccional de vínculo banco-cuenta y regla ejecutada y revertida; no quedaron cuentas bancarias mapeadas ni reglas de prueba.
 
-## 10. Hallazgos para la siguiente integración
+## 10. Avance ejecutado — FASE 4.3C
+
+**RPC aplicada únicamente en PRUEBAS:** `api_contabilizar_evento(empresa_id, origen_tipo, origen_id, evento_tipo)`.
+
+- Valida empresa, origen y estado del evento antes de contabilizar.
+- Resuelve reglas específicas por categoría o reglas generales.
+- Resuelve cuentas fijas y cuentas bancarias dinámicas mediante `cuentas_bancarias.cuenta_contable_id`.
+- Admite factura certificada, pago recibido, ingreso bancario, egreso bancario y transferencia interna por par ligado.
+- Rechaza movimientos bancarios que ya pertenecen a un pago para evitar doble contabilización.
+- Verifica debe/haber y crea cabecera y líneas en una sola transacción.
+- Idempotencia por empresa + origen + evento; una reversa no libera la identidad del evento.
+- No ejecuta backfill ni procesa registros históricos.
+
+**Prueba transaccional PRUEBAS:** se creó un pago sintético dentro de una subtransacción, se contabilizó con cuenta bancaria dinámica, se repitió la solicitud para comprobar idempotencia, se verificó el asiento balanceado y se generó su reversa. El bloque se revirtió; no quedó ningún pago, movimiento, cuenta, regla ni asiento de prueba.
+
+**Hallazgo separado de FASE 4.2:** `financial_executor` no tiene `USAGE` sobre el esquema `auth`, pero la RPC existente `api_registrar_pago_recibido` invoca `auth.uid()` directamente. En PRUEBAS se reprodujo `permission denied for schema auth`; producción muestra la misma combinación de propietario/permisos. No modifiqué esa RPC ni producción. Debe corregirse de forma separada antes de depender de esa RPC en producción.
+
+## 11. Hallazgos para la siguiente integración
 
 1. En producción existen 7 cuentas bancarias activas y ninguna tiene hoy vínculo a una cuenta del catálogo contable. El nuevo campo permite crear ese vínculo, pero todavía no se asignó ninguno.
 2. El catálogo de Transportes Tz’unun tiene 47 cuentas: activos, pasivos, patrimonio, ingresos, costos y gastos. No se copiaron datos a PRUEBAS.
 3. La configuración de empresa muestra `tasa_iva = 0`; las facturas con régimen `PEQUENIO` registran `impuestos = 0`, mientras el catálogo sí contiene una cuenta de impuesto de pequeño contribuyente por pagar. No se debe inventar una regla tributaria ni calcular ese 5% a partir de `facturas.impuestos`.
 4. Antes de activar la contabilización de facturas/pagos, debe quedar aprobada la base y el momento de reconocimiento de ese impuesto. Las reglas quedan sin datos iniciales hasta validar el tratamiento.
 
-## 11. Próximo trabajo técnico
+## 12. Próximo trabajo técnico
 
 1. Confirmar CI sobre la última revisión de la rama.
 2. Construir RPC `api_contabilizar_evento` para facturas certificadas, pagos, movimientos bancarios y transferencias; debe validar origen, empresa, estado, reglas activas y balance antes de crear el asiento.
