@@ -143,6 +143,9 @@ ON public.reglas_contables
 FOR EACH ROW
 EXECUTE FUNCTION public.trg_validar_regla_contable();
 
+REVOKE ALL ON FUNCTION public.trg_validar_cuenta_bancaria_contable() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.trg_validar_regla_contable() FROM PUBLIC, anon;
+
 -- 3. Seguridad: reglas solo visibles por empresa; configuración solo super_admin.
 ALTER TABLE public.reglas_contables ENABLE ROW LEVEL SECURITY;
 
