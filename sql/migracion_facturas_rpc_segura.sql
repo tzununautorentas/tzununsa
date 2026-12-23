@@ -915,14 +915,14 @@ CREATE OR REPLACE FUNCTION financial_private.api_registrar_pago_recibido(
   p_cliente_nombre text,
   p_monto numeric,
   p_metodo text,
-  p_referencia text,
-  p_concepto text,
-  p_reserva_id uuid,
-  p_factura_id uuid,
-  p_cotizacion_id uuid,
-  p_cuenta_bancaria_id uuid,
-  p_emisor_id uuid,
-  p_notas text
+  p_referencia text DEFAULT '',
+  p_concepto text DEFAULT '',
+  p_reserva_id uuid DEFAULT NULL,
+  p_factura_id uuid DEFAULT NULL,
+  p_cotizacion_id uuid DEFAULT NULL,
+  p_cuenta_bancaria_id uuid DEFAULT NULL,
+  p_emisor_id uuid DEFAULT NULL,
+  p_notas text DEFAULT ''
 )
 RETURNS jsonb
 LANGUAGE plpgsql
