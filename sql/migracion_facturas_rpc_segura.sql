@@ -436,7 +436,14 @@ REVOKE ALL ON TABLE public.pagos_recibidos FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON TABLE public.movimientos_bancarios FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.facturas, public.pagos_recibidos, public.movimientos_bancarios TO authenticated;
 
--- Las funciones se crean y configuran bajo su rol propietario para que los GRANT/REVOKE sean válidos en Supabase.
+-- El esquema privado se prepara como postgres: financial_executor no tiene CREATE
+-- a nivel de base de datos y no debe poder crear esquemas.
+CREATE SCHEMA IF NOT EXISTS financial_private;
+REVOKE ALL ON SCHEMA financial_private FROM PUBLIC, anon, authenticated;
+GRANT USAGE, CREATE ON SCHEMA financial_private TO financial_executor;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
+
+-- Las funciones se crean y configuran bajo su rol propietario.
 SET ROLE financial_executor;
 
 CREATE OR REPLACE FUNCTION public.api_guardar_factura(
@@ -884,15 +891,19 @@ ALTER FUNCTION public.trg_proteger_campos_pago_factura() OWNER TO financial_exec
 REVOKE ALL ON FUNCTION public.trg_proteger_campos_pago_factura() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_proteger_campos_pago_factura ON public.facturas;
+-- El trigger se instala como postgres, propietario de public.facturas.
+-- financial_executor conserva únicamente la propiedad de la función invocada.
+RESET ROLE;
+
+DROP TRIGGER IF EXISTS trg_proteger_campos_pago_factura ON public.facturas;
 CREATE TRIGGER trg_proteger_campos_pago_factura
   BEFORE INSERT OR UPDATE ON public.facturas
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_proteger_campos_pago_factura();
 
-CREATE SCHEMA IF NOT EXISTS financial_private;
-REVOKE ALL ON SCHEMA financial_private FROM PUBLIC, anon, authenticated;
-GRANT USAGE, CREATE ON SCHEMA financial_private TO financial_executor;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
+-- La RPC de pagos ya puede pertenecer a financial_executor; se vuelve a asumir
+-- ese rol solo para reemplazar/configurar sus funciones.
+SET ROLE financial_executor;
 
 CREATE OR REPLACE FUNCTION financial_private.api_registrar_pago_recibido(
   p_pago_id uuid,
