@@ -1322,6 +1322,9 @@ REVOKE ALL ON FUNCTION public.api_registrar_pago_recibido(
 GRANT EXECUTE ON FUNCTION public.api_registrar_pago_recibido(
   uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
 ) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.api_registrar_pago_recibido(
+  uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
+) TO financial_executor;
 
 ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
   OWNER TO financial_executor;
