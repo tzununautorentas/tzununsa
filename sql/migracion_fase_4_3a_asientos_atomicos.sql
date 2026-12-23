@@ -86,9 +86,8 @@ ALTER TABLE public.asiento_lineas
 -- Reutilizamos financial_executor: rol ya existente, NOLOGIN/NOINHERIT/NOBYPASSRLS,
 -- ya usado por las RPC financieras seguras. Se amplía solo con permisos contables mínimos.
 
-GRANT USAGE ON SCHEMA public, auth, authz TO financial_executor;
+GRANT USAGE ON SCHEMA public, authz TO financial_executor;
 GRANT CREATE ON SCHEMA public TO financial_executor;
-GRANT EXECUTE ON FUNCTION auth.uid() TO financial_executor;
 GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO financial_executor;
 
 GRANT SELECT ON public.cuentas_contables TO financial_executor;
@@ -165,10 +164,6 @@ DECLARE
   v_debe numeric(14,2);
   v_haber numeric(14,2);
 BEGIN
-  IF auth.uid() IS NULL THEN
-    RAISE EXCEPTION 'Sesión requerida' USING ERRCODE = '42501';
-  END IF;
-
   IF p_empresa_id IS NULL
      OR NOT EXISTS (
        SELECT 1 FROM authz.empresas_autorizadas() AS ea(empresa_id) WHERE ea.empresa_id = p_empresa_id
@@ -308,10 +303,6 @@ DECLARE
   v_debe numeric(14,2);
   v_haber numeric(14,2);
 BEGIN
-  IF auth.uid() IS NULL THEN
-    RAISE EXCEPTION 'Sesión requerida' USING ERRCODE = '42501';
-  END IF;
-
   SELECT *
     INTO v_original
   FROM public.asientos_contables
