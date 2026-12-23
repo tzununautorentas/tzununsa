@@ -152,7 +152,7 @@ CREATE OR REPLACE FUNCTION public.api_guardar_asiento_manual(
 RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO pg_catalog, public, auth, authz, pg_temp
+SET search_path TO pg_catalog, public, authz, pg_temp
 AS $function$
 DECLARE
   v_id uuid;
@@ -294,7 +294,7 @@ CREATE OR REPLACE FUNCTION public.api_reversar_asiento(
 RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO pg_catalog, public, auth, authz, pg_temp
+SET search_path TO pg_catalog, public, authz, pg_temp
 AS $function$
 DECLARE
   v_original public.asientos_contables%ROWTYPE;
