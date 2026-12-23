@@ -841,7 +841,6 @@ $$;
 
 ALTER FUNCTION public.api_guardar_factura(jsonb, uuid) OWNER TO financial_executor;
 ALTER FUNCTION public.api_cambiar_estado_factura(uuid, text) OWNER TO financial_executor;
-REVOKE CREATE ON SCHEMA public FROM financial_executor;
 
 REVOKE ALL ON FUNCTION public.api_guardar_factura(jsonb, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.api_cambiar_estado_factura(uuid, text) FROM PUBLIC, anon;
@@ -889,7 +888,7 @@ CREATE TRIGGER trg_proteger_campos_pago_factura
 
 CREATE SCHEMA IF NOT EXISTS financial_private;
 REVOKE ALL ON SCHEMA financial_private FROM PUBLIC, anon, authenticated;
-GRANT USAGE ON SCHEMA financial_private TO financial_executor;
+GRANT USAGE, CREATE ON SCHEMA financial_private TO financial_executor;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA financial_private FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION financial_private.api_registrar_pago_recibido(
@@ -1314,6 +1313,8 @@ ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text
   OWNER TO financial_executor;
 ALTER FUNCTION public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
   OWNER TO financial_executor;
+
+REVOKE CREATE ON SCHEMA public, financial_private FROM financial_executor;
 
 REVOKE ALL ON FUNCTION financial_private.api_registrar_pago_recibido(
   uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text
