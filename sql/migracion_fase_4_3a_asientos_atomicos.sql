@@ -83,29 +83,22 @@ ALTER TABLE public.asiento_lineas
   );
 
 -- 3. Rol dedicado. No hereda privilegios, no inicia sesión y no omite RLS.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'accounting_executor') THEN
-    CREATE ROLE accounting_executor NOLOGIN NOINHERIT NOBYPASSRLS;
-  END IF;
-END $$;
+-- Reutilizamos financial_executor: rol ya existente, NOLOGIN/NOINHERIT/NOBYPASSRLS,
+-- ya usado por las RPC financieras seguras. Se amplía solo con permisos contables mínimos.
 
-ALTER ROLE accounting_executor NOLOGIN NOINHERIT NOBYPASSRLS;
-GRANT accounting_executor TO postgres WITH ADMIN OPTION;
+GRANT USAGE ON SCHEMA public, auth, authz TO financial_executor;
+GRANT CREATE ON SCHEMA public TO financial_executor;
+GRANT EXECUTE ON FUNCTION auth.uid() TO financial_executor;
+GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO financial_executor;
 
-GRANT USAGE ON SCHEMA public, auth, authz TO accounting_executor;
-GRANT CREATE ON SCHEMA public TO accounting_executor;
-GRANT EXECUTE ON FUNCTION auth.uid() TO accounting_executor;
-GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO accounting_executor;
-
-GRANT SELECT ON public.cuentas_contables TO accounting_executor;
-GRANT SELECT, INSERT, UPDATE ON public.asientos_contables TO accounting_executor;
-GRANT SELECT, INSERT ON public.asiento_lineas TO accounting_executor;
+GRANT SELECT ON public.cuentas_contables TO financial_executor;
+GRANT SELECT, INSERT, UPDATE ON public.asientos_contables TO financial_executor;
+GRANT SELECT, INSERT ON public.asiento_lineas TO financial_executor;
 
 -- 4. RLS para el ejecutor dedicado. Solo empresas autorizadas por el JWT actual.
 DROP POLICY IF EXISTS f43_accounting_accounts_select ON public.cuentas_contables;
 CREATE POLICY f43_accounting_accounts_select
-  ON public.cuentas_contables FOR SELECT TO accounting_executor
+  ON public.cuentas_contables FOR SELECT TO financial_executor
   USING (
     empresa_id IS NULL
     OR empresa_id IN (SELECT authz.empresas_autorizadas())
@@ -113,28 +106,28 @@ CREATE POLICY f43_accounting_accounts_select
 
 DROP POLICY IF EXISTS f43_accounting_headers_select ON public.asientos_contables;
 CREATE POLICY f43_accounting_headers_select
-  ON public.asientos_contables FOR SELECT TO accounting_executor
+  ON public.asientos_contables FOR SELECT TO financial_executor
   USING (empresa_id IN (SELECT authz.empresas_autorizadas()));
 
 DROP POLICY IF EXISTS f43_accounting_headers_insert ON public.asientos_contables;
 CREATE POLICY f43_accounting_headers_insert
-  ON public.asientos_contables FOR INSERT TO accounting_executor
+  ON public.asientos_contables FOR INSERT TO financial_executor
   WITH CHECK (empresa_id IN (SELECT authz.empresas_autorizadas()));
 
 DROP POLICY IF EXISTS f43_accounting_headers_update ON public.asientos_contables;
 CREATE POLICY f43_accounting_headers_update
-  ON public.asientos_contables FOR UPDATE TO accounting_executor
+  ON public.asientos_contables FOR UPDATE TO financial_executor
   USING (empresa_id IN (SELECT authz.empresas_autorizadas()))
   WITH CHECK (empresa_id IN (SELECT authz.empresas_autorizadas()));
 
 DROP POLICY IF EXISTS f43_accounting_lines_select ON public.asiento_lineas;
 CREATE POLICY f43_accounting_lines_select
-  ON public.asiento_lineas FOR SELECT TO accounting_executor
+  ON public.asiento_lineas FOR SELECT TO financial_executor
   USING (empresa_id IN (SELECT authz.empresas_autorizadas()));
 
 DROP POLICY IF EXISTS f43_accounting_lines_insert ON public.asiento_lineas;
 CREATE POLICY f43_accounting_lines_insert
-  ON public.asiento_lineas FOR INSERT TO accounting_executor
+  ON public.asiento_lineas FOR INSERT TO financial_executor
   WITH CHECK (empresa_id IN (SELECT authz.empresas_autorizadas()));
 
 -- 5. Cerrar DML directo de authenticated. Las escrituras pasarán por RPC.
@@ -296,7 +289,7 @@ END;
 $function$;
 
 ALTER FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
-  OWNER TO accounting_executor;
+  OWNER TO financial_executor;
 
 REVOKE ALL ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
   FROM PUBLIC, anon;
@@ -397,13 +390,13 @@ END;
 $function$;
 
 ALTER FUNCTION public.api_reversar_asiento(uuid, date)
-  OWNER TO accounting_executor;
+  OWNER TO financial_executor;
 
 REVOKE ALL ON FUNCTION public.api_reversar_asiento(uuid, date)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.api_reversar_asiento(uuid, date)
   TO authenticated;
-REVOKE CREATE ON SCHEMA public FROM accounting_executor;
+REVOKE CREATE ON SCHEMA public FROM financial_executor;
 
 NOTIFY pgrst, 'reload schema';
 
