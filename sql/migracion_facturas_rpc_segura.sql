@@ -239,6 +239,8 @@ BEGIN
 END;
 $$;
 
+-- La columna ('pagos_recibidos','movimiento_bancario_id') puede faltar en producción;
+-- se crea aquí, después del preflight de las tablas y antes de instalar la RPC.
 -- Alinear pagos_recibidos con el vínculo de movimiento usado por la RPC.
 ALTER TABLE public.pagos_recibidos
   ADD COLUMN IF NOT EXISTS movimiento_bancario_id uuid;
