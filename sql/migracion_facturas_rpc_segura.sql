@@ -889,6 +889,9 @@ $$;
 
 ALTER FUNCTION public.trg_proteger_campos_pago_factura() OWNER TO financial_executor;
 REVOKE ALL ON FUNCTION public.trg_proteger_campos_pago_factura() FROM PUBLIC, anon, authenticated;
+-- CREATE TRIGGER verifica EXECUTE para el rol que lo instala; permiso temporal
+-- solo para postgres, que es propietario de public.facturas.
+GRANT EXECUTE ON FUNCTION public.trg_proteger_campos_pago_factura() TO postgres;
 
 -- El trigger se instala como postgres, propietario de public.facturas.
 -- financial_executor conserva únicamente la propiedad de la función invocada.
@@ -903,6 +906,7 @@ CREATE TRIGGER trg_proteger_campos_pago_factura
 -- La RPC de pagos ya puede pertenecer a financial_executor; se vuelve a asumir
 -- ese rol solo para reemplazar/configurar sus funciones.
 SET ROLE financial_executor;
+REVOKE EXECUTE ON FUNCTION public.trg_proteger_campos_pago_factura() FROM postgres;
 
 CREATE OR REPLACE FUNCTION financial_private.api_registrar_pago_recibido(
   p_pago_id uuid,
