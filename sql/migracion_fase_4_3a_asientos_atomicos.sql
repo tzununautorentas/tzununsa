@@ -301,7 +301,6 @@ REVOKE ALL ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text,
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
   TO authenticated;
-REVOKE CREATE ON SCHEMA public FROM accounting_executor;
 
 -- 7. RPC de reversa: crea el asiento inverso y marca el original como reversado.
 CREATE OR REPLACE FUNCTION public.api_reversar_asiento(
