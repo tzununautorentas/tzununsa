@@ -436,6 +436,9 @@ REVOKE ALL ON TABLE public.pagos_recibidos FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON TABLE public.movimientos_bancarios FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.facturas, public.pagos_recibidos, public.movimientos_bancarios TO authenticated;
 
+-- Las funciones se crean y configuran bajo su rol propietario para que los GRANT/REVOKE sean válidos en Supabase.
+SET ROLE financial_executor;
+
 CREATE OR REPLACE FUNCTION public.api_guardar_factura(
   p_factura jsonb,
   p_factura_id uuid DEFAULT NULL
@@ -1330,6 +1333,8 @@ ALTER FUNCTION financial_private.api_registrar_pago_recibido(uuid,uuid,date,text
   OWNER TO financial_executor;
 ALTER FUNCTION public.api_registrar_pago_recibido(uuid,uuid,date,text,numeric,text,text,text,uuid,uuid,uuid,uuid,uuid,text)
   OWNER TO financial_executor;
+
+RESET ROLE;
 
 REVOKE CREATE ON SCHEMA public, financial_private FROM financial_executor;
 
