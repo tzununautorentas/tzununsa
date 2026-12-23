@@ -58,7 +58,6 @@ BEGIN
         ('pagos_recibidos','cotizacion_id'),
         ('pagos_recibidos','emisor_id'),
         ('pagos_recibidos','notas'),
-        ('pagos_recibidos','movimiento_bancario_id'),
         ('pagos_recibidos','created_at'),
         ('movimientos_bancarios','id'),
         ('movimientos_bancarios','empresa_id'),
