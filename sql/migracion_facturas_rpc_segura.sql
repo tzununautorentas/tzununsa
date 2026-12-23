@@ -237,13 +237,13 @@ BEGIN
     RAISE EXCEPTION 'financial_executor no debe pertenecer a otros roles ni permitir herencia o SET ROLE a miembros no administrativos.';
   END IF;
 END;
-$;
+$$;
 
 -- Alinear pagos_recibidos con el vínculo de movimiento usado por la RPC.
 ALTER TABLE public.pagos_recibidos
   ADD COLUMN IF NOT EXISTS movimiento_bancario_id uuid;
 
-DO $
+DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -257,7 +257,7 @@ BEGIN
       ON DELETE RESTRICT;
   END IF;
 END;
-$;
+$$;
 
 -- Supabase administra la membresía inicial sin SET ROLE; habilitamos únicamente
 -- la capacidad de postgres para transferir la propiedad de las RPC al ejecutor.
