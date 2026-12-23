@@ -142,8 +142,14 @@ BEGIN
         AND empresa_id=p_empresa_id
         AND estado='activo';
 
-      IF NOT FOUND THEN
-        RAISE EXCEPTION 'El movimiento bancario vinculado al pago no existe o no está activo'
+      IF NOT FOUND OR v_mov.tipo <> 'ingreso' THEN
+        RAISE EXCEPTION 'El movimiento bancario vinculado al pago no existe, no está activo o no es un ingreso'
+          USING ERRCODE='23514';
+      END IF;
+      IF v_pago.cuenta_bancaria_id IS NOT NULL
+         AND v_mov.cuenta_id IS NOT NULL
+         AND v_pago.cuenta_bancaria_id IS DISTINCT FROM v_mov.cuenta_id THEN
+        RAISE EXCEPTION 'La cuenta bancaria del pago no coincide con la del movimiento vinculado'
           USING ERRCODE='23514';
       END IF;
     END IF;
@@ -177,6 +183,7 @@ BEGIN
     END IF;
 
     IF v_mov.origen_tipo IN ('pago_cliente','pago_recibido','factura')
+       OR v_mov.factura_id IS NOT NULL
        OR EXISTS (
          SELECT 1 FROM public.pagos_recibidos p
          WHERE p.empresa_id=p_empresa_id
