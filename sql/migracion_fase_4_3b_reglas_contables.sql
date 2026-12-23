@@ -79,7 +79,10 @@ CREATE TABLE IF NOT EXISTS public.reglas_contables (
   ),
   categoria text,
   orden smallint NOT NULL CHECK (orden > 0),
-  cuenta_id uuid NOT NULL REFERENCES public.cuentas_contables(id) ON DELETE RESTRICT,
+  cuenta_origen text NOT NULL DEFAULT 'fija' CHECK (
+    cuenta_origen IN ('fija','banco_movimiento','banco_pago','banco_contraparte')
+  ),
+  cuenta_id uuid REFERENCES public.cuentas_contables(id) ON DELETE RESTRICT,
   lado text NOT NULL CHECK (lado IN ('debe','haber')),
   importe_fuente text NOT NULL CHECK (
     importe_fuente IN (
@@ -98,6 +101,11 @@ CREATE TABLE IF NOT EXISTS public.reglas_contables (
   activa boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_regla_cuenta_resolucion CHECK (
+    (cuenta_origen = 'fija' AND cuenta_id IS NOT NULL)
+    OR
+    (cuenta_origen <> 'fija' AND cuenta_id IS NULL)
+  ),
   CONSTRAINT uq_regla_contable_orden
     UNIQUE NULLS NOT DISTINCT (empresa_id, evento_tipo, categoria, orden)
 );
@@ -114,18 +122,23 @@ DECLARE
   v_empresa_id uuid;
   v_activa boolean;
 BEGIN
-  SELECT c.empresa_id, c.activa
-    INTO v_empresa_id, v_activa
-  FROM public.cuentas_contables c
-  WHERE c.id = NEW.cuenta_id;
+  IF NEW.cuenta_origen = 'fija' THEN
+    SELECT c.empresa_id, c.activa
+      INTO v_empresa_id, v_activa
+    FROM public.cuentas_contables c
+    WHERE c.id = NEW.cuenta_id;
 
-  IF NOT FOUND OR NOT COALESCE(v_activa,false) THEN
-    RAISE EXCEPTION 'La regla requiere una cuenta contable existente y activa'
-      USING ERRCODE='23503';
-  END IF;
+    IF NOT FOUND OR NOT COALESCE(v_activa,false) THEN
+      RAISE EXCEPTION 'La regla requiere una cuenta contable existente y activa'
+        USING ERRCODE='23503';
+    END IF;
 
-  IF v_empresa_id IS DISTINCT FROM NEW.empresa_id THEN
-    RAISE EXCEPTION 'La cuenta de la regla debe pertenecer a la misma empresa'
+    IF v_empresa_id IS DISTINCT FROM NEW.empresa_id THEN
+      RAISE EXCEPTION 'La cuenta de la regla debe pertenecer a la misma empresa'
+        USING ERRCODE='23514';
+    END IF;
+  ELSIF NEW.cuenta_id IS NOT NULL THEN
+    RAISE EXCEPTION 'Las reglas con cuenta bancaria dinámica no deben fijar cuenta_id'
       USING ERRCODE='23514';
   END IF;
 
