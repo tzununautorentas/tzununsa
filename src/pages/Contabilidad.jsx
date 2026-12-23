@@ -106,7 +106,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
     if (lv.length < 2) { showToast("Minimo 2 lineas con cuenta y monto", "err"); return; }
     const tD = lv.reduce((s, l) => s + Number(l.debe), 0);
     const tH = lv.reduce((s, l) => s + Number(l.haber), 0);
-    if (Math.abs(tD - tH) > 0.01) { showToast(`Descuadrado: Debe=${fmtQ(tD)} Haber=${fmtQ(tH)}`, "err"); return; }
+    if (Math.round(tD * 100) !== Math.round(tH * 100)) { showToast(`Descuadrado: Debe=${fmtQ(tD)} Haber=${fmtQ(tH)}`, "err"); return; }
 
     submittingRef.current = true;
     setGuardando(true);
@@ -665,7 +665,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   // ═══════════════════════════════════════════════════════════════
   const tD = lineas.reduce((s, l) => s + Number(l.debe || 0), 0);
   const tH = lineas.reduce((s, l) => s + Number(l.haber || 0), 0);
-  const cuadrado = Math.abs(tD - tH) < 0.01 && tD > 0;
+  const cuadrado = Math.round(tD * 100) === Math.round(tH * 100) && tD > 0;
 
   const renderModalAsiento = () => !modalAsiento ? null : (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
