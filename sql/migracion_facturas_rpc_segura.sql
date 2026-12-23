@@ -890,7 +890,6 @@ $$;
 ALTER FUNCTION public.trg_proteger_campos_pago_factura() OWNER TO financial_executor;
 REVOKE ALL ON FUNCTION public.trg_proteger_campos_pago_factura() FROM PUBLIC, anon, authenticated;
 
-DROP TRIGGER IF EXISTS trg_proteger_campos_pago_factura ON public.facturas;
 -- El trigger se instala como postgres, propietario de public.facturas.
 -- financial_executor conserva únicamente la propiedad de la función invocada.
 RESET ROLE;
