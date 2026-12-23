@@ -93,6 +93,7 @@ END $$;
 ALTER ROLE accounting_executor NOLOGIN NOINHERIT NOBYPASSRLS;
 
 GRANT USAGE ON SCHEMA public, auth, authz TO accounting_executor;
+GRANT CREATE ON SCHEMA public TO accounting_executor;
 GRANT EXECUTE ON FUNCTION auth.uid() TO accounting_executor;
 GRANT EXECUTE ON FUNCTION authz.empresas_autorizadas() TO accounting_executor;
 
@@ -176,7 +177,7 @@ BEGIN
 
   IF p_empresa_id IS NULL
      OR NOT EXISTS (
-       SELECT 1 FROM authz.empresas_autorizadas() e WHERE e = p_empresa_id
+       SELECT 1 FROM authz.empresas_autorizadas() AS ea(empresa_id) WHERE ea.empresa_id = p_empresa_id
      ) THEN
     RAISE EXCEPTION 'Empresa no autorizada' USING ERRCODE = '42501';
   END IF;
@@ -223,6 +224,7 @@ BEGIN
          OR l.debe IS NULL OR l.haber IS NULL
          OR l.debe < 0 OR l.haber < 0
          OR l.debe > 9999999999.99 OR l.haber > 9999999999.99
+         OR l.debe <> round(l.debe, 2) OR l.haber <> round(l.haber, 2)
          OR NOT ((l.debe > 0 AND l.haber = 0) OR (l.haber > 0 AND l.debe = 0))
     )::integer,
     COALESCE(sum(l.debe), 0),
@@ -299,6 +301,7 @@ REVOKE ALL ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text,
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.api_guardar_asiento_manual(uuid, date, text, text, jsonb, uuid)
   TO authenticated;
+REVOKE CREATE ON SCHEMA public FROM accounting_executor;
 
 -- 7. RPC de reversa: crea el asiento inverso y marca el original como reversado.
 CREATE OR REPLACE FUNCTION public.api_reversar_asiento(
@@ -400,6 +403,7 @@ REVOKE ALL ON FUNCTION public.api_reversar_asiento(uuid, date)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.api_reversar_asiento(uuid, date)
   TO authenticated;
+REVOKE CREATE ON SCHEMA public FROM accounting_executor;
 
 NOTIFY pgrst, 'reload schema';
 
