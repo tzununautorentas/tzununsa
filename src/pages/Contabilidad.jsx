@@ -195,7 +195,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const filtradas = (lineas || [])
         .filter(l => {
           const f = l.asientos_contables?.fecha || "";
-          return f >= desdeMayor && f <= hastaMayor && l.asientos_contables?.estado === "activo";
+          return f >= desdeMayor && f <= hastaMayor && ["activo", "reversado"].includes(l.asientos_contables?.estado);
         })
         .sort((a, b) => a.asientos_contables?.fecha > b.asientos_contables?.fecha ? 1 : -1);
       setMayorData(filtradas);
@@ -210,7 +210,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const lineas = await api(`/asiento_lineas?select=*,asientos_contables(empresa_id=eq.${empId},fecha,estado),cuentas_contables(codigo,nombre,tipo,nivel)`);
       const filtradas = (lineas || []).filter(l =>
         l.asientos_contables?.fecha <= fechaBalance &&
-        l.asientos_contables?.estado === "activo"
+        ["activo", "reversado"].includes(l.asientos_contables?.estado)
       );
       const saldos = {};
       filtradas.forEach(l => {
@@ -236,7 +236,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
       const f = (lineas || []).filter(l =>
         l.asientos_contables?.fecha >= desdeResult &&
         l.asientos_contables?.fecha <= hastaResult &&
-        l.asientos_contables?.estado === "activo"
+        ["activo", "reversado"].includes(l.asientos_contables?.estado)
       );
       const saldos = {};
       f.forEach(l => {
@@ -351,6 +351,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
   // ═══════════════════════════════════════════════════════════════
   const renderDiario = () => {
     const asientosActivos  = asientos.filter(a => a.estado === "activo");
+    const asientosReversados = asientos.filter(a => a.estado === "reversado");
     const asientosAnulados = asientos.filter(a => a.estado === "anulado");
 
     const colsExport = [
@@ -366,7 +367,7 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 20 }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: T.txt }}>Libro Diario</div>
-            <div style={{ fontSize: 12, color: T.sub }}>{asientosActivos.length} asientos activos · {asientosAnulados.length} anulados</div>
+            <div style={{ fontSize: 12, color: T.sub }}>{asientosActivos.length} activos · {asientosReversados.length} reversados · {asientosAnulados.length} anulados</div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <div><label style={S.lbl}>DESDE</label><input type="date" style={{ ...S.inp, padding: "6px 10px" }} value={desdeDiario} onChange={e => setDesdeDiario(e.target.value)} /></div>
@@ -405,12 +406,13 @@ export default function PageContabilidad({ showToast, empId, empresaNombre }) {
                     {a.origen_tipo && a.origen_tipo !== "manual" && <span style={{ fontSize: 10, color: T.acc, fontWeight: 600 }}>Auto: {a.origen_tipo}</span>}
                     {a.estado === "anulado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>ANULADO</span>}
                     {a.estado === "reversado" && <span style={{ fontSize: 10, color: T.red, fontWeight: 700 }}>REVERSADO</span>}
+                    {a.evento_tipo === "reversa" && <span style={{ fontSize: 10, color: T.acc, fontWeight: 700 }}>ASIENTO DE REVERSA</span>}
                   </div>
                 </div>
                 <div style={{ fontSize: 14, color: T.mut }}>{asientoAbierto === a.id ? "v" : ">"}</div>
               </div>
               {/* Acciones */}
-              {a.estado === "activo" && (
+              {a.estado === "activo" && a.evento_tipo !== "reversa" && (
                 <button onClick={() => reversarAsiento(a)}
                   style={{ ...S.btn("ghost"), fontSize: 11, color: T.red, borderColor: T.red + "44", flexShrink: 0, padding: "5px 10px" }}>
                   Reversar
